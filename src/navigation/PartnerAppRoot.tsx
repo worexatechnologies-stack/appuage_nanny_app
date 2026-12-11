@@ -148,8 +148,11 @@ const PartnerTabBar: React.FC<BottomTabBarProps> = props => {
 export const PartnerAppRoot: React.FC = () => {
   const {
     phase,
+    profile,
     completeOnboarding,
     verificationModalVisible,
+    setHighlightedVerificationDocType,
+    refreshWorkspace,
     activeSessionBookingId,
     closeActiveSession,
     openVerificationCentre,
@@ -218,6 +221,7 @@ export const PartnerAppRoot: React.FC = () => {
     return () => sub.remove();
   }, [
     phase,
+    profile,
     openAvailabilityModal,
     openNotificationsCentre,
     openReviewsModal,
@@ -226,10 +230,22 @@ export const PartnerAppRoot: React.FC = () => {
     setSelectedEnquiryIdFromNav,
   ]);
 
+  const isApprovedNanny = profile?.verification.overallState === 'APPROVED';
+
   const handleRouteNotification = useCallback(
     (item: PartnerNotification) => {
-      if (item.targetScreen === 'VERIFICATION') {
+      const affectedDoc =
+        item.affectedDocType || item.docType || item.documentType || null;
+      if (affectedDoc) {
+        setHighlightedVerificationDocType(affectedDoc);
+      }
+      if (
+        item.targetScreen === 'VERIFICATION' ||
+        item.category === 'VERIFICATION' ||
+        !isApprovedNanny
+      ) {
         openVerificationCentre();
+        void refreshWorkspace();
         return;
       }
       if (item.targetScreen === 'ENQUIRIES') {
@@ -266,10 +282,13 @@ export const PartnerAppRoot: React.FC = () => {
       navigateMainTab('Home');
     },
     [
+      isApprovedNanny,
       openAvailabilityModal,
       openReviewsModal,
       openSubscriptionModal,
       openVerificationCentre,
+      refreshWorkspace,
+      setHighlightedVerificationDocType,
       setSelectedEnquiryIdFromNav,
     ],
   );
@@ -284,7 +303,7 @@ export const PartnerAppRoot: React.FC = () => {
       return (
         <SplashRevealScreen
           onFinish={() => setSplashDone(true)}
-          durationMs={1900}
+          durationMs={900}
         />
       );
     }
@@ -297,7 +316,7 @@ export const PartnerAppRoot: React.FC = () => {
       return <PhoneAuthScreen />;
     }
 
-    if (phase === 'REGISTRATION') {
+    if (phase === 'REGISTRATION' && !profile?.profileSubmitted) {
       return <RegistrationWizardScreen />;
     }
 
@@ -309,18 +328,26 @@ export const PartnerAppRoot: React.FC = () => {
             backBehavior="initialRoute"
             screenOptions={{ headerShown: false }}
             tabBar={renderTabBar}>
-            <Tab.Screen name="Home" component={HomeTabRoute} />
-            <Tab.Screen name="Requests" component={RequestsTabRoute} />
             <Tab.Screen
-              name="MyBookings"
-              component={MyBookingsTabRoute}
-              options={{ tabBarLabel: 'My Bookings' }}
+              name="Home"
+              component={HomeTabRoute}
+              options={{ tabBarLabel: isApprovedNanny ? 'Home' : 'Status' }}
             />
-            <Tab.Screen
-              name="Payments"
-              component={PaymentsScreen}
-              options={{ tabBarLabel: 'My Money' }}
-            />
+            {isApprovedNanny ? (
+              <>
+                <Tab.Screen name="Requests" component={RequestsTabRoute} />
+                <Tab.Screen
+                  name="MyBookings"
+                  component={MyBookingsTabRoute}
+                  options={{ tabBarLabel: 'My Bookings' }}
+                />
+                <Tab.Screen
+                  name="Payments"
+                  component={PaymentsScreen}
+                  options={{ tabBarLabel: 'My Money' }}
+                />
+              </>
+            ) : null}
             <Tab.Screen name="Profile" component={ProfileTabRoute} />
           </Tab.Navigator>
         </NavigationContainer>
@@ -337,42 +364,54 @@ export const PartnerAppRoot: React.FC = () => {
         ) : null}
       </Modal>
 
-      <VerificationCentreModal
-          visible={verificationModalVisible}
-          onClose={closeVerificationCentre}
-          onContactSupport={() => {
-            closeVerificationCentre();
-            navigateMainTab('Profile');
-          }}
-        />
+        {verificationModalVisible ? (
+          <VerificationCentreModal
+            visible={verificationModalVisible}
+            onClose={closeVerificationCentre}
+            onContactSupport={() => {
+              closeVerificationCentre();
+              navigateMainTab('Profile');
+            }}
+          />
+        ) : null}
 
-        <NotificationsModal
-          visible={notificationsModalVisible}
-          onClose={closeNotificationsCentre}
-          onRouteNotification={handleRouteNotification}
-        />
+        {notificationsModalVisible ? (
+          <NotificationsModal
+            visible={notificationsModalVisible}
+            onClose={closeNotificationsCentre}
+            onRouteNotification={handleRouteNotification}
+          />
+        ) : null}
 
-        <PaymentsModal
-          visible={paymentsModalVisible}
-          initialTab={paymentsInitialTab}
-          onClose={closePaymentsModal}
-        />
+        {paymentsModalVisible ? (
+          <PaymentsModal
+            visible={paymentsModalVisible}
+            initialTab={paymentsInitialTab}
+            onClose={closePaymentsModal}
+          />
+        ) : null}
 
-        <SubscriptionModal
-          visible={subscriptionModalVisible}
-          onClose={closeSubscriptionModal}
-        />
+        {subscriptionModalVisible ? (
+          <SubscriptionModal
+            visible={subscriptionModalVisible}
+            onClose={closeSubscriptionModal}
+          />
+        ) : null}
 
-        <AvailabilityModal
-          visible={availabilityModalVisible}
-          onClose={closeAvailabilityModal}
-          onNavigateTab={navigateMainTab}
-        />
+        {availabilityModalVisible ? (
+          <AvailabilityModal
+            visible={availabilityModalVisible}
+            onClose={closeAvailabilityModal}
+            onNavigateTab={navigateMainTab}
+          />
+        ) : null}
 
-        <ReviewsModal
-          visible={reviewsModalVisible}
-          onClose={closeReviewsModal}
-        />
+        {reviewsModalVisible ? (
+          <ReviewsModal
+            visible={reviewsModalVisible}
+            onClose={closeReviewsModal}
+          />
+        ) : null}
       </>
     );
   };

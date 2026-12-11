@@ -24,6 +24,7 @@ interface OtpVerificationScreenProps {
   challenge: OtpChallengeState;
   onChallengeUpdated: (next: OtpChallengeState) => void;
   onBack: () => void;
+  onSwitchToLogin?: () => void;
 }
 
 function formatVerifyError(err: unknown): string {
@@ -39,10 +40,18 @@ function formatVerifyError(err: unknown): string {
         'This account is suspended or deactivated. Please contact Appuge Partner Support.'
       );
     }
+    if (err.status === 409 || err.code === 'CONFLICT') {
+      return (
+        err.message ||
+        'An account with this phone number or email already exists. Please sign in instead.'
+      );
+    }
     if (err.status === 429 || err.code === 'RATE_LIMITED') {
       return (
         err.message ||
-        'Too many verification attempts. Please wait a minute and try again.'
+        (err.retryAfterSeconds
+          ? `Too many attempts. Please wait ${err.retryAfterSeconds} seconds and try again.`
+          : 'Too many verification attempts. Please wait a minute and try again.')
       );
     }
     if (err.status === 400 || err.code === 'VALIDATION_ERROR') {
@@ -60,6 +69,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
   challenge,
   onChallengeUpdated,
   onBack,
+  onSwitchToLogin,
 }) => {
   const { requestOtp, verifyOtp } = usePartner();
   const { width, height } = useWindowDimensions();
@@ -71,6 +81,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [conflictAccountExists, setConflictAccountExists] = useState(false);
   const otpInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   useEffect(() => {
@@ -93,6 +104,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
       return;
     }
     setErrorText(null);
+    setConflictAccountExists(false);
     if (fullOtp.length !== OTP_LENGTH) {
       setErrorText('Enter the complete 6-digit code.');
       return;
@@ -102,11 +114,23 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
     try {
       await verifyOtp(challenge.apiPhone, fullOtp, challenge.challengeId, {
         mode: challenge.mode,
+        purpose: challenge.mode === 'signup' ? 'register' : 'login',
         name: challenge.name,
+        email: challenge.email,
         city: challenge.city,
         locality: challenge.locality,
+        password: challenge.password,
+        googleSignupToken: challenge.googleSignupToken,
       });
     } catch (err) {
+      if (err instanceof PartnerApiError) {
+        if (err.code === 'RATE_LIMITED' && err.retryAfterSeconds) {
+          setResendSeconds(prev => Math.max(prev, err.retryAfterSeconds!));
+        }
+        if (err.code === 'CONFLICT') {
+          setConflictAccountExists(true);
+        }
+      }
       setErrorText(formatVerifyError(err));
     } finally {
       setLoading(false);
@@ -118,9 +142,13 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
       return;
     }
     setErrorText(null);
+    setConflictAccountExists(false);
     setResending(true);
     try {
-      const res = await requestOtp(challenge.apiPhone);
+      const res = await requestOtp(
+        challenge.apiPhone,
+        challenge.mode === 'signup' ? 'register' : 'login',
+      );
       const demoOtp = res.demoOtp ?? res.demoHint;
       setOtpDigits('');
       setResendSeconds(RESEND_COOLDOWN_SECONDS);
@@ -132,6 +160,13 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         demoOtp,
       });
     } catch (err) {
+      if (
+        err instanceof PartnerApiError &&
+        err.code === 'RATE_LIMITED' &&
+        err.retryAfterSeconds
+      ) {
+        setResendSeconds(Math.max(RESEND_COOLDOWN_SECONDS, err.retryAfterSeconds));
+      }
       setErrorText(formatVerifyError(err));
     } finally {
       setResending(false);
@@ -245,6 +280,22 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
             <Text style={authStyles.errorText} accessibilityRole="alert">
               {errorText}
             </Text>
+            {conflictAccountExists && onSwitchToLogin ? (
+              <TouchableOpacity
+                onPress={onSwitchToLogin}
+                style={{ marginTop: 8 }}
+                accessibilityRole="button"
+                testID="otp-conflict-login-btn">
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: '600',
+                    color: Colors.forestDeep,
+                  }}>
+                  Sign In to Existing Account
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
 

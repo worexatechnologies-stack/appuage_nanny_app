@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  FlatList,
+  Platform,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -16,7 +18,9 @@ import {
   FlaskConical,
   Lock,
   MapPin,
+  Search,
   ShieldCheck,
+  X,
 } from 'lucide-react-native';
 import {
   Colors,
@@ -31,7 +35,6 @@ import {
   AtelierButton,
   ConnectivityBanner,
   EmptyStateView,
-  GentleEntrance,
   HairlineDivider,
   StatusBadge,
 } from '../../components/ui';
@@ -48,6 +51,8 @@ import { EnquiryDetailModal } from '../../components/enquiries/EnquiryDetailModa
 interface EnquiriesScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
 }
+
+const PAGE_SIZE = 10;
 
 const SEGMENTS: { key: EnquiryStatus; label: string }[] = [
   { key: 'NEW', label: 'New' },
@@ -84,6 +89,8 @@ export const EnquiriesScreen: React.FC<EnquiriesScreenProps> = () => {
   } = usePartner();
 
   const [segment, setSegment] = useState<EnquiryStatus>('NEW');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [detailEnquiry, setDetailEnquiry] = useState<CustomerEnquiry | null>(
     null,
   );
@@ -123,13 +130,40 @@ export const EnquiriesScreen: React.FC<EnquiriesScreenProps> = () => {
     [enquiries, isOnline],
   );
 
+  useEffect(() => {
+    setPage(1);
+  }, [segment, searchQuery]);
+
+  const filteredList = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return enquiries.filter(e => {
+      if (e.status !== segment || (segment === 'NEW' && !isOnline)) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        e.careCategory.toLowerCase().includes(query) ||
+        e.childAgeGroup.toLowerCase().includes(query) ||
+        e.approximateLocality.toLowerCase().includes(query) ||
+        e.shortSummary.toLowerCase().includes(query) ||
+        e.requirementTags.some(tag => tag.toLowerCase().includes(query))
+      );
+    });
+  }, [enquiries, segment, isOnline, searchQuery]);
+
   const visibleList = useMemo(
-    () =>
-      enquiries.filter(
-        e => e.status === segment && (segment !== 'NEW' || isOnline),
-      ),
-    [enquiries, segment, isOnline],
+    () => filteredList.slice(0, page * PAGE_SIZE),
+    [filteredList, page],
   );
+  const hasMoreEnquiries = visibleList.length < filteredList.length;
+
+  const loadMoreEnquiries = useCallback(() => {
+    if (hasMoreEnquiries) {
+      setPage(prev => prev + 1);
+    }
+  }, [hasMoreEnquiries]);
 
   const renderEligibilityGate = () => {
     if (!profile?.profileSubmitted) {
@@ -184,212 +218,277 @@ export const EnquiriesScreen: React.FC<EnquiriesScreenProps> = () => {
 
       {/* Segmented Filter Tabs */}
       {isEligibleForEnquiries ? (
-        <View style={styles.segmentWrap}>
-          {SEGMENTS.map(seg => {
-            const active = segment === seg.key;
-            const c = counts[seg.key];
-            return (
+        <>
+          <View style={styles.segmentWrap}>
+            {SEGMENTS.map(seg => {
+              const active = segment === seg.key;
+              const c = counts[seg.key];
+              return (
+                <TouchableOpacity
+                  key={seg.key}
+                  style={[styles.segmentTab, active && styles.segmentTabActive]}
+                  onPress={() => setSegment(seg.key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      active && styles.segmentTextActive,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}>
+                    {seg.label}
+                    {c > 0 ? ` (${c})` : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.searchBarWrap}>
+            <Search size={16} color={Colors.inkMuted} />
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search area, care type, or skill..."
+              placeholderTextColor={Colors.inkSubtle}
+              returnKeyType="search"
+              testID="enquiries-search-input"
+            />
+            {searchQuery.length > 0 ? (
               <TouchableOpacity
-                key={seg.key}
-                style={[styles.segmentTab, active && styles.segmentTabActive]}
-                onPress={() => setSegment(seg.key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}>
-                <Text
-                  style={[
-                    styles.segmentText,
-                    active && styles.segmentTextActive,
-                  ]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.78}>
-                  {seg.label}
-                  {c > 0 ? ` (${c})` : ''}
-                </Text>
+                onPress={() => setSearchQuery('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search">
+                <X size={16} color={Colors.inkMuted} />
               </TouchableOpacity>
-            );
-          })}
-        </View>
+            ) : null}
+          </View>
+        </>
       ) : null}
 
-      <ScrollView
+      <FlatList
+        data={
+          isEligibleForEnquiries && (isOnline || segment !== 'NEW')
+            ? visibleList
+            : []
+        }
+        keyExtractor={item => item.id}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onEndReached={loadMoreEnquiries}
+        onEndReachedThreshold={0.4}
         refreshControl={
           <RefreshControl
             refreshing={isLoadingWorkspace}
             onRefresh={refreshWorkspace}
             tintColor={Colors.forestDeep}
           />
-        }>
-        <ConnectivityBanner
-          connectionState={connectionState}
-          onRetry={refreshWorkspace}
-        />
-
-        {!isEligibleForEnquiries ? (
-          renderEligibilityGate()
-        ) : !isOnline && segment === 'NEW' ? (
-          <EmptyStateView
-            illustration={<FamilySanctuaryIllustration size={142} />}
-            title="You're Offline"
-            description="New booking requests are hidden while you're offline. Go online when you're ready to receive requests."
-            actionLabel={isUpdatingAvailability ? 'UPDATING…' : 'GO ONLINE'}
-            onAction={
-              isUpdatingAvailability
-                ? undefined
-                : () => toggleOnlineStatus(true)
-            }
+        }
+        ListHeaderComponent={
+          <ConnectivityBanner
+            connectionState={connectionState}
+            onRetry={refreshWorkspace}
           />
-        ) : visibleList.length === 0 ? (
-          <EmptyStateView
-            illustration={<FamilySanctuaryIllustration size={142} />}
-            title={
-              segment === 'NEW'
-                ? 'No matching enquiries right now'
-                : `No ${segment.toLowerCase()} enquiries`
-            }
-            description={
-              segment === 'NEW'
-                ? 'New family requirements matching your localities and preferred care will appear here.'
-                : 'Enquiries you respond to or mark appear in this section.'
-            }
-            actionLabel={segment === 'NEW' ? 'Adjust Availability' : undefined}
-            onAction={segment === 'NEW' ? openAvailabilityModal : undefined}
-          />
-        ) : (
-          <GentleEntrance style={styles.listWrap}>
-            {visibleList.map((enq, idx) => {
-              const isSpotlight = segment === 'NEW' && idx === 0;
-              return (
-                <React.Fragment key={enq.id}>
-                  <TouchableOpacity
-                    style={
-                      isSpotlight ? styles.spotlightCard : styles.editorialRow
-                    }
-                    onPress={() => setDetailEnquiry(enq)}
-                    activeOpacity={0.86}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${enq.careCategory}, ${enq.approximateLocality}, tap for details`}
-                    testID={`enquiry-item-${enq.id}`}>
-                    {/* Header line */}
-                    <View style={styles.itemTop}>
-                      <View style={styles.ageBadge}>
-                        <Baby size={13} color={Colors.forestDeep} />
-                        <Text style={styles.ageText}>
-                          {enq.childAgeGroup.split('(')[0].trim()}
-                        </Text>
-                      </View>
-                      {(enq.expiresAtIso || enq.expiresAtLabel) &&
-                      enq.status === 'NEW' ? (
-                        <Text style={styles.expiryHint}>
-                          {getRemainingTimeLabel(
-                            enq.expiresAtIso,
-                            enq.expiresAtLabel,
-                          )}
-                        </Text>
-                      ) : (
-                        <StatusBadge
-                          compact
-                          tone={
-                            enq.status === 'RESPONDED'
-                              ? 'verified'
-                              : enq.status === 'INTERESTED'
-                                ? 'active'
-                                : 'neutral'
-                          }
-                          icon="check"
-                          label={enq.status.toLowerCase()}
-                        />
-                      )}
-                    </View>
-
-                    <Text
-                      style={
-                        isSpotlight
-                          ? styles.spotlightTitle
-                          : Typography.cardTitle
-                      }
-                      numberOfLines={2}>
-                      {enq.careCategory}
+        }
+        ListEmptyComponent={
+          !isEligibleForEnquiries ? (
+            renderEligibilityGate()
+          ) : !isOnline && segment === 'NEW' ? (
+            <EmptyStateView
+              illustration={<FamilySanctuaryIllustration size={142} />}
+              title="You're Offline"
+              description="New booking requests are hidden while you're offline. Go online when you're ready to receive requests."
+              actionLabel={isUpdatingAvailability ? 'UPDATING…' : 'GO ONLINE'}
+              onAction={
+                isUpdatingAvailability
+                  ? undefined
+                  : () => toggleOnlineStatus(true)
+              }
+            />
+          ) : (
+            <EmptyStateView
+              illustration={<FamilySanctuaryIllustration size={142} />}
+              title={
+                searchQuery.trim()
+                  ? 'No matching enquiries found'
+                  : segment === 'NEW'
+                    ? 'No matching enquiries right now'
+                    : `No ${segment.toLowerCase()} enquiries`
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Try clearing or refining your search filter.'
+                  : segment === 'NEW'
+                    ? 'New family requirements matching your localities and preferred care will appear here.'
+                    : 'Enquiries you respond to or mark appear in this section.'
+              }
+              actionLabel={
+                searchQuery.trim()
+                  ? 'Clear Search'
+                  : segment === 'NEW'
+                    ? 'Adjust Availability'
+                    : undefined
+              }
+              onAction={
+                searchQuery.trim()
+                  ? () => setSearchQuery('')
+                  : segment === 'NEW'
+                    ? openAvailabilityModal
+                    : undefined
+              }
+            />
+          )
+        }
+        ListFooterComponent={
+          filteredList.length > 0 ? (
+            <View style={styles.paginationFooter}>
+              <Text style={styles.paginationLabel}>
+                Showing {visibleList.length} of {filteredList.length} requests
+              </Text>
+              {hasMoreEnquiries ? (
+                <TouchableOpacity
+                  onPress={loadMoreEnquiries}
+                  style={styles.loadMorePill}
+                  accessibilityRole="button">
+                  <Text style={styles.loadMoreText}>Load more</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item: enq, index: idx }) => {
+          const isSpotlight = segment === 'NEW' && idx === 0;
+          return (
+            <View style={styles.listWrap}>
+              <TouchableOpacity
+                style={isSpotlight ? styles.spotlightCard : styles.editorialRow}
+                onPress={() => setDetailEnquiry(enq)}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel={`${enq.careCategory}, ${enq.approximateLocality}, tap for details`}
+                testID={`enquiry-item-${enq.id}`}>
+                {/* Header line */}
+                <View style={styles.itemTop}>
+                  <View style={styles.ageBadge}>
+                    <Baby size={13} color={Colors.forestDeep} />
+                    <Text style={styles.ageText}>
+                      {enq.childAgeGroup.split('(')[0].trim()}
                     </Text>
+                  </View>
+                  {(enq.expiresAtIso || enq.expiresAtLabel) &&
+                  enq.status === 'NEW' ? (
+                    <Text style={styles.expiryHint}>
+                      {getRemainingTimeLabel(
+                        enq.expiresAtIso,
+                        enq.expiresAtLabel,
+                      )}
+                    </Text>
+                  ) : (
+                    <StatusBadge
+                      compact
+                      tone={
+                        enq.status === 'RESPONDED'
+                          ? 'verified'
+                          : enq.status === 'INTERESTED'
+                            ? 'active'
+                            : 'neutral'
+                      }
+                      icon="check"
+                      label={enq.status.toLowerCase()}
+                    />
+                  )}
+                </View>
 
-                    <View style={styles.metaStack}>
-                      <View style={styles.metaLine}>
-                        <Clock size={14} color={Colors.sageDeep} />
-                        <Text style={[Typography.body, { flex: 1 }]} numberOfLines={1}>
-                          {enq.dateText} · {enq.timeText} · {enq.durationLabel}
-                        </Text>
-                      </View>
+                <Text
+                  style={
+                    isSpotlight ? styles.spotlightTitle : Typography.cardTitle
+                  }
+                  numberOfLines={2}>
+                  {enq.careCategory}
+                </Text>
 
-                      <View style={styles.metaLine}>
-                        <MapPin size={14} color={Colors.sageDeep} />
-                        <Text style={[Typography.body, { flex: 1 }]} numberOfLines={1}>
-                          {enq.addressAuthorized
-                            ? enq.approximateLocality
-                            : formatApproximateZone(
-                                enq.approximateLocality,
-                                enq.distanceKm,
-                              )}
-                        </Text>
-                        {!enq.addressAuthorized ? (
-                          <Lock size={12} color={Colors.inkSubtle} />
-                        ) : null}
-                      </View>
+                <View style={styles.metaStack}>
+                  <View style={styles.metaLine}>
+                    <Clock size={14} color={Colors.sageDeep} />
+                    <Text style={[Typography.body, { flex: 1 }]} numberOfLines={1}>
+                      {enq.dateText} · {enq.timeText} · {enq.durationLabel}
+                    </Text>
+                  </View>
+
+                  <View style={styles.metaLine}>
+                    <MapPin size={14} color={Colors.sageDeep} />
+                    <Text style={[Typography.body, { flex: 1 }]} numberOfLines={1}>
+                      {enq.addressAuthorized
+                        ? enq.approximateLocality
+                        : formatApproximateZone(
+                            enq.approximateLocality,
+                            enq.distanceKm,
+                          )}
+                    </Text>
+                    {!enq.addressAuthorized ? (
+                      <Lock size={12} color={Colors.inkSubtle} />
+                    ) : null}
+                  </View>
+                </View>
+
+                {/* Requirement Tags */}
+                <View style={styles.tagRow}>
+                  {enq.requirementTags.slice(0, 3).map(tag => (
+                    <View key={tag} style={styles.miniTag}>
+                      <Text style={styles.miniTagText}>{tag}</Text>
                     </View>
-
-                    {/* Requirement Tags */}
-                    <View style={styles.tagRow}>
-                      {enq.requirementTags.slice(0, 3).map(tag => (
-                        <View key={tag} style={styles.miniTag}>
-                          <Text style={styles.miniTagText}>{tag}</Text>
-                        </View>
-                      ))}
-                      {enq.proposedEarningsPaise ? (
-                        <View style={styles.miniTag}>
-                          <Text style={styles.miniTagText}>
-                            Est. {formatPaiseToINR(enq.proposedEarningsPaise)}
-                          </Text>
-                        </View>
-                      ) : null}
+                  ))}
+                  {enq.proposedEarningsPaise ? (
+                    <View style={styles.miniTag}>
+                      <Text style={styles.miniTagText}>
+                        Est. {formatPaiseToINR(enq.proposedEarningsPaise)}
+                      </Text>
                     </View>
-
-                    {enq.status === 'NEW' ? (
-                      <View style={styles.spotlightActions}>
-                        <AtelierButton
-                          label="ACCEPT REQUEST"
-                          onPress={() => acceptBookingRequest(enq.id)}
-                          loading={Boolean(inFlightEnquiryIds[enq.id])}
-                          style={styles.acceptRequestBtn}
-                          textStyle={styles.acceptRequestText}
-                          testID={`accept-request-${enq.id}`}
-                        />
-                        <AtelierButton
-                          label="REJECT"
-                          variant="ghost"
-                          onPress={() => rejectBookingRequest(enq.id)}
-                          disabled={Boolean(inFlightEnquiryIds[enq.id])}
-                          style={styles.rejectRequestBtn}
-                          textStyle={styles.rejectRequestText}
-                          testID={`reject-request-${enq.id}`}
-                        />
-                      </View>
-                    ) : (
-                      <View style={styles.rowTapCue}>
-                        <Text style={styles.rowCueText}>View details</Text>
-                        <ChevronRight size={15} color={Colors.forestDeep} />
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                  {!isSpotlight && idx < visibleList.length - 1 ? (
-                    <HairlineDivider />
                   ) : null}
-                </React.Fragment>
-              );
-            })}
-          </GentleEntrance>
-        )}
-      </ScrollView>
+                </View>
+
+                {enq.status === 'NEW' ? (
+                  <View style={styles.spotlightActions}>
+                    <AtelierButton
+                      label="ACCEPT REQUEST"
+                      onPress={() => acceptBookingRequest(enq.id)}
+                      loading={Boolean(inFlightEnquiryIds[enq.id])}
+                      style={styles.acceptRequestBtn}
+                      textStyle={styles.acceptRequestText}
+                      testID={`accept-request-${enq.id}`}
+                    />
+                    <AtelierButton
+                      label="REJECT"
+                      variant="ghost"
+                      onPress={() => rejectBookingRequest(enq.id)}
+                      disabled={Boolean(inFlightEnquiryIds[enq.id])}
+                      style={styles.rejectRequestBtn}
+                      textStyle={styles.rejectRequestText}
+                      testID={`reject-request-${enq.id}`}
+                    />
+                  </View>
+                ) : (
+                  <View style={styles.rowTapCue}>
+                    <Text style={styles.rowCueText}>View details</Text>
+                    <ChevronRight size={15} color={Colors.forestDeep} />
+                  </View>
+                )}
+              </TouchableOpacity>
+              {!isSpotlight && idx < visibleList.length - 1 ? (
+                <HairlineDivider />
+              ) : null}
+            </View>
+          );
+        }}
+      />
 
       <EnquiryDetailModal
         enquiry={detailEnquiry}
@@ -577,6 +676,47 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   rowCueText: {
+    ...Typography.captionStrong,
+    color: Colors.forestDeep,
+  },
+  searchBarWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: Spacing.base,
+    marginBottom: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    minHeight: 42,
+  },
+  searchInput: {
+    flex: 1,
+    fontFamily: FontFamilies.sans,
+    fontSize: 13.5,
+    color: Colors.inkPrimary,
+    paddingVertical: 6,
+  },
+  paginationFooter: {
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingVertical: Spacing.md,
+  },
+  paginationLabel: {
+    ...Typography.caption,
+    color: Colors.inkMuted,
+  },
+  loadMorePill: {
+    backgroundColor: Colors.ivoryWarm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 7,
+  },
+  loadMoreText: {
     ...Typography.captionStrong,
     color: Colors.forestDeep,
   },

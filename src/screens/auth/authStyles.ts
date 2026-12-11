@@ -19,7 +19,45 @@ export function formatDisplayPhone(countryCode: string, digits: string): string 
 
 export function buildApiPhone(countryCode: string, digits: string): string {
   const clean = digits.replace(/\D/g, '');
-  return countryCode === '+91' ? clean : `${countryCode}${clean}`;
+  if (!clean) {
+    return '';
+  }
+  const normalizedCode = countryCode.startsWith('+')
+    ? countryCode
+    : `+${countryCode.replace(/\D/g, '')}`;
+  if (normalizedCode === '+91' && clean.length === 12 && clean.startsWith('91')) {
+    return `+${clean}`;
+  }
+  return `${normalizedCode}${clean}`;
+}
+
+export function normalizePhoneE164(rawPhone: string, defaultCode = '+91'): string {
+  const trimmed = rawPhone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) {
+    return '';
+  }
+  if (trimmed.startsWith('+')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `${defaultCode}${digits}`;
+  }
+  return `${defaultCode}${digits}`;
+}
+
+export function validateEmailFormat(email: string): string | null {
+  const clean = email.trim();
+  if (!clean) {
+    return 'Please enter your email address.';
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) || clean.length > 254) {
+    return 'Please enter a valid email address.';
+  }
+  return null;
 }
 
 export function validatePhoneInput(
@@ -47,8 +85,11 @@ export interface OtpChallengeState {
   demoMode?: boolean;
   demoOtp?: string;
   name?: string;
+  email?: string;
   city?: string;
   locality?: string;
+  password?: string;
+  googleSignupToken?: string;
 }
 
 export const authStyles = StyleSheet.create({

@@ -1,107 +1,288 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
+  Animated,
   Image,
+  LayoutAnimation,
   Linking,
+  Platform,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
   Switch,
   Text,
   TouchableOpacity,
+  UIManager,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  AlertCircle,
   AlertTriangle,
   Award,
   BadgeCheck,
   Bell,
+  Briefcase,
   CalendarClock,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Clock,
   FileCheck2,
+  FileText,
   Globe,
   HeartHandshake,
   HelpCircle,
+  IndianRupee,
   Lock,
   LogOut,
   MapPin,
   MessageSquareText,
-  Phone,
+  Pencil,
   PhoneCall,
-  Star,
+  Share2,
   ShieldCheck,
+  Sparkles,
+  Star,
+  User,
   Wallet,
 } from 'lucide-react-native';
-import {
-  Colors,
-  FontFamilies,
-  Radii,
-  Spacing,
-  Typography,
-} from '../../theme';
+import { FontFamilies, MIN_TOUCH_TARGET, Radii, Shadows, Spacing } from '../../theme';
 import {
   AtelierButton,
-  AtelierSearchBar,
   AtelierTextInput,
   BottomSheetModal,
   ConfirmationSheet,
   DemoMicroBadge,
   ExpandableSection,
+  FileSourcePickerSheet,
   GentleEntrance,
   HairlineDivider,
-  SelectionChip,
-  StatusBadge,
+  useFileSourcePicker,
 } from '../../components/ui';
-import {
-  APPUGE_ECOSYSTEM,
-  EXPERIENCE_DURATION_OPTIONS,
-  EXPERIENCE_SKILL_OPTIONS,
-  PARTNER_LANGUAGES,
-  PREFERRED_CARE_OPTIONS,
-  SERVICE_LOCALITIES,
-} from '../../data/constants';
+import { APPUGE_ECOSYSTEM } from '../../data/constants';
 import { MainTabRoute, usePartner } from '../../context/PartnerContext';
+import { resolveAuthorizedImageSource } from '../../services/api/kycUploadService';
 import { EditNannyProfileModal } from '../../components/profile/EditNannyProfileModal';
-import {
-  AdditionalServicesProfile,
-  NannyExperienceSkill,
-  PreferredCareType,
-} from '../../types/domain';
-import { AdditionalServicesSelector } from '../../components/services/AdditionalServicesSelector';
+import { ProtectedDocumentPreview } from '../../components/verification/ProtectedDocumentPreview';
 import { LearningAcademyModal } from '../academy/LearningAcademyModal';
 import { SafetyCentreModal } from '../safety/SafetyCentreModal';
 import {
+  KycDocumentRecord,
+  ScreeningChecklistStatus,
+} from '../../types/domain';
+import {
+  calculateAgeFromDob,
+  computeDetailedProfileCompletion,
   countVerificationItemsReady,
+  formatDateDDMMYYYY,
   formatPaiseToINR,
+  formatRateINR,
   getInitials,
 } from '../../utils/formatting';
+
+if (
+  Platform.OS === 'android' &&
+  UIManager.setLayoutAnimationEnabledExperimental
+) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+// Part 2 Appuge Design System Palette
+const PALETTE = {
+  cream: '#FFFDF9',
+  warmCream: '#FAF4EB',
+  forest: '#16281E',
+  secondaryForest: '#2C4035',
+  sage: '#5E7A63',
+  lightSage: '#EAF2EC',
+  blush: '#D4A373',
+  terracotta: '#C86D51',
+  gold: '#E8A020',
+  white: '#FFFFFF',
+  border: '#EAE2D6',
+  borderSubtle: '#F2ECE1',
+  mutedText: '#6F6A62',
+  dangerBg: '#FDF1EC',
+  goldBg: '#FDF6E7',
+} as const;
 
 interface ProfileScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
 }
 
-type ActiveSheet =
+type UtilitySheet =
   | null
-  | 'experience'
-  | 'skills'
-  | 'languages'
-  | 'carePrefs'
-  | 'locations'
-  | 'intro'
-  | 'additionalServices'
-  | 'contact'
   | 'privacy'
   | 'notifications'
   | 'help'
   | 'support'
   | 'issue';
 
+type DocUiStatus = 'Not Uploaded' | 'Pending Review' | 'Approved' | 'Rejected';
+
+function normalizeDocStatus(
+  doc?: KycDocumentRecord | null,
+  fallbackStatus?: ScreeningChecklistStatus,
+): DocUiStatus {
+  const raw = (doc?.reviewStatus || '').trim().toUpperCase();
+  if (raw === 'APPROVED' || raw === 'VERIFIED') return 'Approved';
+  if (raw === 'REJECTED' || raw === 'DECLINED') return 'Rejected';
+  if (
+    raw === 'PENDING' ||
+    raw === 'UNDER_REVIEW' ||
+    raw === 'IN_REVIEW' ||
+    raw === 'SUBMITTED'
+  ) {
+    return 'Pending Review';
+  }
+  if (fallbackStatus === 'VERIFIED') return 'Approved';
+  if (fallbackStatus === 'ACTION_REQUIRED') return 'Rejected';
+  if (fallbackStatus === 'SUBMITTED' || fallbackStatus === 'UNDER_REVIEW') {
+    return 'Pending Review';
+  }
+  return doc ? 'Pending Review' : 'Not Uploaded';
+}
+
+function docStatusTone(status: DocUiStatus) {
+  switch (status) {
+    case 'Approved':
+      return { bg: PALETTE.lightSage, text: PALETTE.forest };
+    case 'Rejected':
+      return { bg: PALETTE.dangerBg, text: PALETTE.terracotta };
+    case 'Pending Review':
+      return { bg: PALETTE.goldBg, text: '#8C5B08' };
+    default:
+      return { bg: PALETTE.warmCream, text: PALETTE.mutedText };
+  }
+}
+
+function formatReadableTimestamp(raw?: string | null): string {
+  if (!raw) return 'Not available';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+const SectionCard: React.FC<{
+  title: string;
+  icon: React.ReactNode;
+  subtitle?: string;
+  defaultOpen?: boolean;
+  actionLabel?: string;
+  onActionPress?: () => void;
+  children: React.ReactNode;
+}> = ({
+  title,
+  icon,
+  subtitle,
+  defaultOpen = true,
+  actionLabel,
+  onActionPress,
+  children,
+}) => {
+  const [open, setOpen] = useState(defaultOpen);
+
+  const handleToggle = () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setOpen(prev => !prev);
+  };
+
+  return (
+    <View style={styles.card}>
+      <TouchableOpacity
+        style={styles.cardHeaderRow}
+        onPress={handleToggle}
+        activeOpacity={0.78}
+        accessibilityRole="button">
+        <View style={styles.cardIconCircle}>{icon}</View>
+        <View style={{ flex: 1, gap: 1 }}>
+          <Text style={styles.cardTitle}>{title}</Text>
+          {subtitle ? <Text style={styles.cardSubtitle}>{subtitle}</Text> : null}
+        </View>
+        {actionLabel && onActionPress ? (
+          <TouchableOpacity
+            style={styles.cardInlineAction}
+            onPress={onActionPress}>
+            <Text style={styles.cardInlineActionText}>{actionLabel}</Text>
+          </TouchableOpacity>
+        ) : null}
+        {open ? (
+          <ChevronUp size={18} color={PALETTE.sage} />
+        ) : (
+          <ChevronDown size={18} color={PALETTE.sage} />
+        )}
+      </TouchableOpacity>
+
+      {open ? <View style={styles.cardBody}>{children}</View> : null}
+    </View>
+  );
+};
+
+const DetailGridCell: React.FC<{
+  label: string;
+  value?: string | null;
+  twoColumn: boolean;
+  highlight?: boolean;
+}> = ({ label, value, twoColumn, highlight }) => {
+  const clean = value?.trim();
+  return (
+    <View style={[styles.detailCell, twoColumn && styles.detailCellHalf]}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text
+        style={[
+          styles.detailValue,
+          !clean && styles.detailValueMuted,
+          highlight && { color: PALETTE.forest },
+        ]}>
+        {clean || 'Not added'}
+      </Text>
+    </View>
+  );
+};
+
+const ChipList: React.FC<{
+  label: string;
+  items?: string[];
+  tone?: 'sage' | 'cream';
+}> = ({ label, items, tone = 'cream' }) => {
+  const clean = (items || []).filter(Boolean);
+  return (
+    <View style={styles.chipBlock}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      {clean.length > 0 ? (
+        <View style={styles.chipsWrap}>
+          {clean.map((item, idx) => (
+            <View
+              key={`${item}-${idx}`}
+              style={[
+                styles.chipPill,
+                tone === 'sage' && styles.chipPillSage,
+              ]}>
+              <Text style={styles.chipPillText}>{item}</Text>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text style={styles.detailValueMuted}>Not added</Text>
+      )}
+    </View>
+  );
+};
+
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onNavigateTab,
 }) => {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const twoColumn = width >= 360;
+
   const {
     session,
     profile,
@@ -110,7 +291,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     refreshWorkspace,
     incidents,
     notificationPrefs,
-    updatePreferences,
     updateNotificationPrefs,
     submitIncident,
     openVerificationCentre,
@@ -119,133 +299,94 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     openSubscriptionModal,
     openAvailabilityModal,
     openReviewsModal,
+    uploadProfilePhoto,
+    needsPostApprovalRelogin,
     signOut,
   } = usePartner();
 
-  const [sheet, setSheet] = useState<ActiveSheet>(null);
+  const { sheetProps, pickWithChooser } = useFileSourcePicker();
+  const [replacingDocKey, setReplacingDocKey] = useState<string | null>(null);
+  const [docReplaceError, setDocReplaceError] = useState<string | null>(null);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  const [utilitySheet, setUtilitySheet] = useState<UtilitySheet>(null);
   const [logoutSheetOpen, setLogoutSheetOpen] = useState(false);
-  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editModalTab, setEditModalTab] = useState<'profile' | 'pricing'>(
+    'profile',
+  );
   const [academyOpen, setAcademyOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
-  const [profileTab, setProfileTab] = useState<
-    'Overview' | 'Certificates' | 'Reviews' | 'Experience'
-  >('Overview');
-  const [changeReason, setChangeReason] = useState('');
-  const [changeReasonError, setChangeReasonError] = useState<string | null>(null);
-  const [changeRequests, setChangeRequests] = useState<
-    Array<{
-      id: string;
-      fieldKey: string;
-      fieldLabel: string;
-      previousValue: string;
-      requestedValue: string;
-      reason: string;
-      status: 'Pending Super Admin Approval' | 'Approved' | 'Rejected';
-      submittedAt: string;
-    }>
-  >([]);
+  const [expandedDocKey, setExpandedDocKey] = useState<string | null>(null);
+  const [avatarFade] = useState(() => new Animated.Value(0));
 
-  // Editable sheet drafts (staged for Super Admin approval)
-  const [draftExperienceDuration, setDraftExperienceDuration] = useState(
-    profile?.experienceDuration || '',
-  );
-  const [draftSkills, setDraftSkills] = useState<NannyExperienceSkill[]>(
-    profile?.skills || [],
-  );
-  const [draftLanguages, setDraftLanguages] = useState<string[]>(
-    profile?.languages || [],
-  );
-  const [draftCarePrefs, setDraftCarePrefs] = useState<PreferredCareType[]>(
-    profile?.preferredCare || [],
-  );
-  const [draftLocations, setDraftLocations] = useState<string[]>(
-    profile?.serviceAreas || [],
-  );
-  const [draftBio, setDraftBio] = useState(profile?.bio || '');
-  const [draftAdditionalServices, setDraftAdditionalServices] =
-    useState<AdditionalServicesProfile>(
-      profile?.additionalServices ?? {
-        cookingAssistance: { enabled: false },
-        lightHousekeeping: { enabled: false },
-      },
-    );
-  const [pendingApprovals, setPendingApprovals] = useState<
-    Partial<Record<'experience' | 'skills' | 'languages' | 'carePrefs' | 'locations' | 'intro', boolean>>
-  >({});
-  const [localitySearch, setLocalitySearch] = useState('');
   const [issueTitle, setIssueTitle] = useState('');
   const [issueDesc, setIssueDesc] = useState('');
   const [issueError, setIssueError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Animated progress bar width
+  const completionAnim = useRef(new Animated.Value(0)).current;
+  const completion = useMemo(
+    () =>
+      profile
+        ? computeDetailedProfileCompletion(profile)
+        : { percentage: 0, missingFields: [] },
+    [profile],
+  );
+
+  useEffect(() => {
+    Animated.timing(completionAnim, {
+      toValue: completion.percentage,
+      duration: 450,
+      useNativeDriver: false,
+    }).start();
+  }, [completion.percentage, completionAnim]);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [profile?.photoUri, profile?.updatedAt]);
+
+  const openEditorModal = (tab: 'profile' | 'pricing') => {
+    setEditModalTab(tab);
+    setEditModalOpen(true);
+  };
+
   if (!profile) {
     return (
       <View
-        style={{
-          flex: 1,
-          backgroundColor: '#FFFDF9',
-          justifyContent: 'center',
-          alignItems: 'center',
-          paddingHorizontal: 24,
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
-        }}>
+        style={[
+          styles.loadingRoot,
+          { paddingTop: insets.top, paddingBottom: insets.bottom },
+        ]}>
         {isLoadingWorkspace ? (
-          <>
-            <ActivityIndicator size="large" color="#C42B43" />
-            <Text style={{ marginTop: 12, fontSize: 15, color: '#5A5550' }}>
-              Loading your profile...
-            </Text>
-          </>
+          <View style={styles.skeletonWrap}>
+            <View style={styles.skeletonHero} />
+            <View style={styles.skeletonBar} />
+            <View style={styles.skeletonCard} />
+            <View style={styles.skeletonCard} />
+          </View>
         ) : (
-          <>
-            <Text
-              style={{
-                fontSize: 18,
-                fontWeight: '700',
-                color: '#1E1B18',
-                textAlign: 'center',
-              }}>
-              Profile unavailable
-            </Text>
-            <Text
-              style={{
-                marginTop: 8,
-                fontSize: 14,
-                color: '#6E6862',
-                textAlign: 'center',
-              }}>
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyTitle}>Profile unavailable</Text>
+            <Text style={styles.emptyDesc}>
               {workspaceError || 'Unable to load your profile right now.'}
             </Text>
             <TouchableOpacity
               onPress={() => {
                 void refreshWorkspace();
               }}
-              style={{
-                marginTop: 20,
-                backgroundColor: '#C42B43',
-                paddingHorizontal: 24,
-                paddingVertical: 12,
-                borderRadius: 12,
-              }}>
-              <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 15 }}>
-                Retry
-              </Text>
+              style={styles.retryBtn}>
+              <Text style={styles.retryBtnText}>Retry</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => {
                 void signOut();
               }}
-              style={{
-                marginTop: 12,
-                paddingHorizontal: 20,
-                paddingVertical: 10,
-              }}>
-              <Text style={{ color: '#C42B43', fontWeight: '600', fontSize: 14 }}>
-                Sign Out
-              </Text>
+              style={styles.signOutLink}>
+              <Text style={styles.signOutLinkText}>Sign Out</Text>
             </TouchableOpacity>
-          </>
+          </View>
         )}
       </View>
     );
@@ -253,138 +394,165 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const verifReady = countVerificationItemsReady(profile.verification);
   const verifApproved = profile.verification.overallState === 'APPROVED';
+  const resolvedAge =
+    typeof profile.age === 'number'
+      ? profile.age
+      : calculateAgeFromDob(profile.dateOfBirth);
+  const formattedDob = formatDateDDMMYYYY(profile.dateOfBirth);
 
-  const openEditor = (next: ActiveSheet) => {
-    setChangeReason('');
-    setChangeReasonError(null);
-    if (next === 'experience') {
-      setDraftExperienceDuration(profile.experienceDuration);
-    } else if (next === 'skills') {
-      setDraftSkills(profile.skills);
-    } else if (next === 'languages') {
-      setDraftLanguages(profile.languages);
-    } else if (next === 'carePrefs') {
-      setDraftCarePrefs(profile.preferredCare);
-    } else if (next === 'locations') {
-      setDraftLocations(profile.serviceAreas);
-    } else if (next === 'intro') {
-      setDraftBio(profile.bio);
-    }
-    setSheet(next);
-  };
-
-  const submitForAdminApproval = (
-    fieldKey: 'experience' | 'skills' | 'languages' | 'carePrefs' | 'locations' | 'intro' | 'additionalServices',
-    fieldLabel: string,
-    previousValue = '',
-    requestedValue = '',
-  ) => {
-    if (pendingApprovals[fieldKey as keyof typeof pendingApprovals]) {
-      setChangeReasonError(`A request for ${fieldLabel} is already pending Super Admin approval.`);
-      return;
-    }
-    const trimmedReason = changeReason.trim();
-    if (trimmedReason.length < 10) {
-      setChangeReasonError('Please enter at least 10 characters explaining this change.');
-      return;
-    }
-    setChangeReasonError(null);
-    setPendingApprovals(prev => ({ ...prev, [fieldKey]: true }));
-    setChangeRequests(prev => [
-      {
-        id: `CR-${Date.now().toString().slice(-6)}`,
-        fieldKey,
-        fieldLabel,
-        previousValue,
-        requestedValue,
-        reason: trimmedReason,
-        status: 'Pending Super Admin Approval',
-        submittedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-      ...prev,
-    ]);
-    setChangeReason('');
-    setSheet(null);
-    Alert.alert(
-      'Submitted for Super Admin Approval',
-      `Your requested update to ${fieldLabel} and your explanation have been sent to the Super Admin for review.`,
-    );
-  };
-
-  const toggleSkill = (skill: NannyExperienceSkill) => {
-    setDraftSkills(prev =>
-      prev.includes(skill)
-        ? prev.length > 1
-          ? prev.filter(s => s !== skill)
-          : prev
-        : [...prev, skill],
-    );
-  };
-
-  const toggleLanguage = (lang: string) => {
-    setDraftLanguages(prev =>
-      prev.includes(lang)
-        ? prev.length > 1
-          ? prev.filter(l => l !== lang)
-          : prev
-        : [...prev, lang],
-    );
-  };
-
-  const toggleCare = (care: PreferredCareType) => {
-    setDraftCarePrefs(prev =>
-      prev.includes(care)
-        ? prev.length > 1
-          ? prev.filter(c => c !== care)
-          : prev
-        : [...prev, care],
-    );
-  };
-
-  const toggleArea = (area: string) => {
-    setDraftLocations(prev =>
-      prev.includes(area)
-        ? prev.length > 1
-          ? prev.filter(a => a !== area)
-          : prev
-        : [...prev, area],
-    );
-  };
-
-  const renderChangeReasonSection = (
-    previousValue: string,
-    requestedValue: string,
-    placeholder: string,
-  ) => (
-    <View style={{ gap: Spacing.xs, marginTop: Spacing.xs }}>
-      <View style={styles.compareBox}>
-        <Text style={Typography.caption}>Previous: {previousValue || '—'}</Text>
-        <Text style={Typography.captionStrong}>Requested: {requestedValue || '—'}</Text>
-      </View>
-      <AtelierTextInput
-        label="WHY ARE YOU CHANGING THIS INFORMATION?"
-        helperRight={`${changeReason.length} / 500`}
-        value={changeReason}
-        onChangeText={val => {
-          setChangeReason(val);
-          if (changeReasonError) setChangeReasonError(null);
-        }}
-        multiline
-        maxLength={500}
-        placeholder={placeholder}
-      />
-      <Text style={Typography.caption}>
-        Your explanation will be reviewed by the Appuge Super Admin before this change is applied.
-      </Text>
-      {changeReasonError ? (
-        <Text style={[Typography.captionStrong, { color: Colors.dangerText }]}>
-          {changeReasonError}
-        </Text>
-      ) : null}
-    </View>
+  const photoSource = resolveAuthorizedImageSource(
+    profile.photoUri,
+    session?.accessToken,
+    profile.updatedAt || profile.submittedAt,
   );
 
-  const renderRow = (
+  const careTypesDisplay =
+    profile.careTypes && profile.careTypes.length > 0
+      ? profile.careTypes
+      : profile.preferredCare;
+  const ageGroupsDisplay =
+    profile.ageGroups && profile.ageGroups.length > 0
+      ? profile.ageGroups
+      : profile.supportedAgeGroups;
+  const qualificationsDisplay =
+    profile.qualifications && profile.qualifications.length > 0
+      ? profile.qualifications
+      : profile.skills;
+  const arrangementLabelsMap: Record<string, string> = {
+    part_time_hourly: 'Part-Time / Hourly',
+    full_time_day: 'Full-Time Day Shift',
+    night_overnight: 'Night / Overnight',
+    live_in: 'Live-In Nanny',
+  };
+  const arrangementsDisplay = (profile.workArrangements || []).map(
+    k => arrangementLabelsMap[k] || k,
+  );
+
+  const availDaysText =
+    profile.availabilitySchedule?.days && profile.availabilitySchedule.days.length > 0
+      ? profile.availabilitySchedule.days.join(', ')
+      : profile.workingHours.activeDays.join(', ');
+  const rawTimings = profile.availabilitySchedule?.timings;
+  const availTimingsText =
+    (Array.isArray(rawTimings) ? rawTimings.filter(Boolean).join(', ') : rawTimings) ||
+    `${profile.workingHours.startTime} – ${profile.workingHours.endTime}`;
+  const bookingAvailable =
+    typeof profile.isAvailableForBooking === 'boolean'
+      ? profile.isAvailableForBooking
+      : profile.isOnline;
+
+  const rateItems: Array<{ label: string; value: string }> = [
+    { label: 'Hourly Rate', value: formatRateINR(profile.hourlyRate, '/hr') },
+    {
+      label: '8-Hour Shift Rate',
+      value: formatRateINR(profile.eightHourRate, '/shift'),
+    },
+    { label: 'Daily Rate', value: formatRateINR(profile.dailyRate, '/day') },
+    {
+      label: '12-Hour Shift Rate',
+      value: formatRateINR(profile.twelveHourRate, '/shift'),
+    },
+    { label: 'Weekly Rate', value: formatRateINR(profile.weeklyRate, '/wk') },
+    {
+      label: 'Expected Monthly Salary',
+      value: formatRateINR(profile.expectedMonthlySalary, '/mo'),
+    },
+    {
+      label: 'Day Shift Monthly Salary',
+      value: formatRateINR(profile.dayShiftMonthlySalary, '/mo'),
+    },
+    {
+      label: 'Night Shift Rate',
+      value: formatRateINR(profile.nightShiftRate, '/night'),
+    },
+    {
+      label: 'Night Shift Monthly Salary',
+      value: formatRateINR(profile.nightShiftMonthlySalary, '/mo'),
+    },
+    {
+      label: 'Live-In Monthly Salary',
+      value: formatRateINR(profile.liveInMonthlySalary, '/mo'),
+    },
+  ];
+
+  const kycDocRows: Array<{
+    key: string;
+    label: string;
+    record: KycDocumentRecord | null | undefined;
+    fallbackStatus?: ScreeningChecklistStatus;
+  }> = [
+    {
+      key: 'profilePhoto',
+      label: 'Profile Photo',
+      record: profile.kycDocuments?.profilePhoto ||
+        (profile.profilePhotoMeta
+          ? {
+              documentId: profile.profilePhotoMeta.documentId,
+              docType: 'profile_photo',
+              name: profile.profilePhotoMeta.name,
+              dataUrl: profile.profilePhotoMeta.dataUrl,
+              fileUrl: profile.profilePhotoMeta.dataUrl,
+              mimeType: profile.profilePhotoMeta.mimeType,
+              uploadedAt: profile.profilePhotoMeta.uploadedAt,
+              reviewStatus: profile.profilePhotoMeta.reviewStatus,
+              reviewNote: profile.profilePhotoMeta.reviewNote,
+              reviewedByName: profile.profilePhotoMeta.reviewedByName,
+              reviewedAt: profile.profilePhotoMeta.reviewedAt,
+            }
+          : null),
+      fallbackStatus: profile.verification.verificationPhoto?.status,
+    },
+    {
+      key: 'policeVerification',
+      label: 'Police Verification',
+      record: profile.kycDocuments?.policeVerification,
+    },
+    {
+      key: 'medicalFitness',
+      label: 'Medical Fitness',
+      record: profile.kycDocuments?.medicalFitness,
+      fallbackStatus: profile.verification.fitnessVerification.status,
+    },
+    {
+      key: 'identityProof',
+      label: 'Identity Proof',
+      record: profile.kycDocuments?.identityProof,
+      fallbackStatus: profile.verification.identityProof.status,
+    },
+    {
+      key: 'addressProof',
+      label: 'Address Proof',
+      record: profile.kycDocuments?.addressProof,
+      fallbackStatus: profile.verification.addressProof.status,
+    },
+    {
+      key: 'experienceCertificate',
+      label: 'Experience Certificate',
+      record: profile.kycDocuments?.experienceCertificate,
+    },
+  ];
+
+  const changeRequests = profile.profileChangeRequests || [];
+  const hasPendingBioChange = changeRequests.some(
+    r => r.status === 'PENDING' && r.fieldKey.toLowerCase().includes('bio'),
+  );
+
+  const emergencyDisplay = profile.emergencyContact
+    ? [
+        profile.emergencyContact.name,
+        profile.emergencyContact.phone,
+        profile.emergencyContact.relationship,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
+  const completionWidth = completionAnim.interpolate({
+    inputRange: [0, 100],
+    outputRange: ['0%', '100%'],
+  });
+
+  const renderMenuRow = (
     icon: React.ReactNode,
     title: string,
     trailing: string,
@@ -392,769 +560,867 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     danger = false,
   ) => (
     <TouchableOpacity
-      style={styles.row}
+      style={styles.menuRow}
       onPress={onPress}
       activeOpacity={0.78}
       accessibilityRole="button"
       accessibilityLabel={title}>
-      <View style={[styles.rowIcon, danger && { backgroundColor: Colors.dangerBg }]}>
+      <View
+        style={[
+          styles.menuIconWrap,
+          danger && { backgroundColor: PALETTE.dangerBg },
+        ]}>
         {icon}
-        <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+      </View>
       <Text
         style={[
-          styles.rowTitle,
-          danger && { color: Colors.terracottaDeep },
+          styles.menuTitle,
+          danger && { color: PALETTE.terracotta },
         ]}>
         {title}
       </Text>
       {trailing ? (
-        <Text style={styles.rowValue} numberOfLines={1}>
+        <Text style={styles.menuTrailing} numberOfLines={1}>
           {trailing}
         </Text>
       ) : null}
-      {!danger ? <ChevronRight size={16} color={Colors.inkSubtle} /> : null}
+      {!danger ? <ChevronRight size={16} color={PALETTE.sage} /> : null}
     </TouchableOpacity>
-  );
-
-  const filteredLocalities = SERVICE_LOCALITIES.filter(z =>
-    z.toLowerCase().includes(localitySearch.trim().toLowerCase()),
   );
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoadingWorkspace}
+            onRefresh={() => {
+              void refreshWorkspace();
+            }}
+            tintColor={PALETTE.forest}
+          />
+        }>
         <View style={styles.topRow}>
-          <Text style={Typography.screenTitle}>Profile</Text>
+          <View>
+            <Text style={styles.pageTitle}>My Profile</Text>
+            <Text style={styles.pageSub}>
+              Verified Nanny Partner Identity
+            </Text>
+          </View>
           <DemoMicroBadge visible={session?.mode === 'DEMO'} />
         </View>
 
         <GentleEntrance style={styles.stack}>
-          {/* Instagram-Inspired Profile Header */}
-          <View style={styles.igHeaderCard}>
-            <View style={styles.igTopRow}>
-              <View style={styles.avatar}>
-                {profile.photoUri ? (
-                  <Image
-                    source={{ uri: profile.photoUri }}
-                    style={styles.avatarImage}
-                  />
+          {needsPostApprovalRelogin ? (
+            <TouchableOpacity
+              style={{
+                backgroundColor: '#EAF2EC',
+                borderRadius: Radii.lg,
+                padding: Spacing.md,
+                borderWidth: 1,
+                borderColor: '#16281E',
+                gap: 4,
+              }}
+              onPress={() => {
+                void signOut();
+              }}
+              accessibilityRole="button"
+              testID="profile-relogin-approved-banner">
+              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: '#16281E' }}>
+                Profile Approved — Sign In Again for Full Access
+              </Text>
+              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: '#2C4035' }}>
+                Tap here to sign out and sign back in to activate full booking & pricing features.
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {/* 3.1 PROFILE HERO SECTION */}
+          <View style={styles.heroCard}>
+            <View style={styles.heroTopRow}>
+              <View style={styles.avatarRing}>
+                {photoSource && !avatarLoadError ? (
+                  <Animated.View
+                    style={[
+                      styles.avatarInner,
+                      { opacity: avatarFade },
+                    ]}>
+                    <Image
+                      source={photoSource}
+                      style={styles.avatarImage}
+                      onError={() => {
+                        setAvatarLoadError(true);
+                      }}
+                      onLoadEnd={() => {
+                        Animated.timing(avatarFade, {
+                          toValue: 1,
+                          duration: 240,
+                          useNativeDriver: true,
+                        }).start();
+                      }}
+                    />
+                  </Animated.View>
                 ) : (
-                  <Text style={styles.avatarInitials}>
-                    {getInitials(profile.fullName)}
-                  </Text>
+                  <View style={styles.avatarFallback}>
+                    <Text style={styles.avatarInitials}>
+                      {getInitials(profile.fullName)}
+                    </Text>
+                  </View>
                 )}
               </View>
-              <View style={styles.igStatsRow}>
-                <View style={styles.igStatCell}>
-                  <Text style={styles.igStatValue}>
-                    {performanceMetrics?.completedBookingsCount ?? 0}
-                  </Text>
-                  <Text style={Typography.caption}>Bookings</Text>
+
+              <View style={styles.heroInfoCol}>
+                <Text style={styles.heroName}>{profile.fullName}</Text>
+                <Text style={styles.heroHeadline}>
+                  {profile.headline || 'Appuge Childcare Specialist'}
+                </Text>
+                <View style={styles.heroBadgeRow}>
+                  <View
+                    style={[
+                      styles.statusPill,
+                      {
+                        backgroundColor: verifApproved
+                          ? PALETTE.lightSage
+                          : PALETTE.goldBg,
+                      },
+                    ]}>
+                    {verifApproved ? (
+                      <ShieldCheck size={12} color={PALETTE.forest} />
+                    ) : (
+                      <Clock size={12} color="#8C5B08" />
+                    )}
+                    <Text
+                      style={[
+                        styles.statusPillText,
+                        { color: verifApproved ? PALETTE.forest : '#8C5B08' },
+                      ]}>
+                      {verifApproved
+                        ? 'Verified'
+                        : profile.verification.statusHeadline}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.igStatCell}>
-                  <Text style={styles.igStatValue}>
-                    {performanceMetrics?.averageRating
-                      ? performanceMetrics.averageRating.toFixed(1)
-                      : '—'}
-                  </Text>
-                  <Text style={Typography.caption}>Rating</Text>
-                </View>
-                <View style={styles.igStatCell}>
-                  <Text style={styles.igStatValue}>
-                    {profile.experienceYears}y
-                  </Text>
-                  <Text style={Typography.caption}>Experience</Text>
-                </View>
+                <Text style={styles.heroMeta}>
+                  {[profile.locality || profile.serviceAreas?.[0], profile.city]
+                    .filter(Boolean)
+                    .join(', ') || 'Bengaluru'}{' '}
+                  · {profile.experienceYears} yrs exp · {completion.percentage}%
+                  complete
+                </Text>
               </View>
             </View>
 
-            <View style={{ gap: 4 }}>
-              <View style={styles.heroMetaRow}>
-                <Text style={styles.fullName}>{profile.fullName}</Text>
-                <StatusBadge
-                  compact
-                  tone={verifApproved ? 'verified' : 'gold'}
-                  icon={verifApproved ? 'shield' : 'clock'}
-                  label={verifApproved ? 'Verified' : profile.verification.statusHeadline}
-                />
+            {/* Compact 3-Stat Bar */}
+            <View style={styles.statsBar}>
+              <View style={styles.statCell}>
+                <Text style={styles.statValue}>
+                  {performanceMetrics?.completedBookingsCount ?? 0}
+                </Text>
+                <Text style={styles.statLabel}>Total Bookings</Text>
               </View>
-              <Text style={Typography.caption}>
-                {profile.city} · {profile.experienceDuration} · {performanceMetrics?.profileCompletionPercent ?? 100}% complete
-              </Text>
-              {profile.bio ? (
-                <Text style={Typography.body}>{profile.bio}</Text>
-              ) : null}
+              <View style={styles.statDivider} />
+              <View style={styles.statCell}>
+                <Text style={styles.statValue}>
+                  {performanceMetrics?.averageRating
+                    ? performanceMetrics.averageRating.toFixed(1)
+                    : '—'}
+                </Text>
+                <Text style={styles.statLabel}>Rating</Text>
+              </View>
+              <View style={styles.statDivider} />
+              <View style={styles.statCell}>
+                <Text style={styles.statValue}>
+                  {profile.experienceYears} yrs
+                </Text>
+                <Text style={styles.statLabel}>Experience</Text>
+              </View>
             </View>
 
-            <View style={styles.igActionRow}>
+            {/* Primary Actions */}
+            <View style={styles.heroActionRow}>
               <TouchableOpacity
-                style={styles.igPrimaryBtn}
-                onPress={() => openEditor('intro')}>
-                <Text style={styles.igPrimaryBtnText}>Edit Profile</Text>
+                style={styles.heroPrimaryBtn}
+                onPress={() => openEditorModal('profile')}
+                activeOpacity={0.85}
+                accessibilityRole="button">
+                <Pencil size={15} color={PALETTE.cream} />
+                <Text style={styles.heroPrimaryBtnText}>Edit Profile</Text>
               </TouchableOpacity>
+
+              {verifApproved ? (
+                <TouchableOpacity
+                  style={styles.heroSecondaryBtn}
+                  onPress={() => openEditorModal('pricing')}
+                  activeOpacity={0.85}
+                  accessibilityRole="button">
+                  <IndianRupee size={15} color={PALETTE.forest} />
+                  <Text style={styles.heroSecondaryBtnText}>Rates & Salary</Text>
+                </TouchableOpacity>
+              ) : null}
+
               <TouchableOpacity
-                style={styles.igSecondaryBtn}
+                style={styles.heroIconBtn}
                 onPress={() =>
                   Share.share({
-                    message: `${profile.fullName} — Verified Appuge Nanny Partner (${profile.experienceDuration}, ${profile.city}).`,
+                    message: `${profile.fullName} — Appuge Nanny Partner (${profile.experienceYears} yrs exp, ${profile.city}).`,
                   })
-                }>
-                <Text style={styles.igSecondaryBtnText}>Share Profile</Text>
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Share Profile">
+                <Share2 size={16} color={PALETTE.forest} />
               </TouchableOpacity>
-            </View>
-
-            {/* 4-Tab Switcher */}
-            <View style={styles.igTabBar}>
-              {(['Overview', 'Certificates', 'Reviews', 'Experience'] as const).map(
-                tab => {
-                  const active = profileTab === tab;
-                  return (
-                    <TouchableOpacity
-                      key={tab}
-                      style={[styles.igTabItem, active && styles.igTabItemActive]}
-                      onPress={() => setProfileTab(tab)}>
-                      <Text
-                        style={[
-                          styles.igTabText,
-                          active && styles.igTabTextActive,
-                        ]}>
-                        {tab}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                },
-              )}
             </View>
           </View>
 
-          {profileTab === 'Certificates' ? (
-            <View style={styles.groupBlock}>
-              <Text style={Typography.cardTitle}>Learning & Certificates</Text>
-              <Text style={Typography.caption}>
-                Complete courses in the Appuge Learning Academy to earn verified skill certificates.
-              </Text>
-              <AtelierButton
-                label="Open Appuge Learning Academy"
-                onPress={() => setAcademyOpen(true)}
+          {/* 3.2 PROFILE COMPLETION */}
+          <View style={styles.completionCard}>
+            <View style={styles.completionTop}>
+              <View style={styles.completionTitleRow}>
+                <Sparkles size={15} color={PALETTE.sage} />
+                <Text style={styles.completionHeading}>
+                  Profile Completion – {completion.percentage}%
+                </Text>
+              </View>
+              {completion.percentage < 100 ? (
+                <TouchableOpacity onPress={() => openEditorModal('profile')}>
+                  <Text style={styles.completeLink}>Complete</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <View style={styles.progressTrack}>
+              <Animated.View
+                style={[styles.progressFill, { width: completionWidth }]}
               />
             </View>
-          ) : profileTab === 'Reviews' ? (
-            <View style={styles.groupBlock}>
-              <Text style={Typography.cardTitle}>Customer Reviews</Text>
-              <Text style={Typography.caption}>
-                Average rating:{' '}
-                {performanceMetrics?.averageRating
-                  ? `${performanceMetrics.averageRating.toFixed(1)} / 5.0`
-                  : 'No ratings yet'}{' '}
-                · {performanceMetrics?.completedBookingsCount ?? 0} completed bookings
-              </Text>
-              <AtelierButton
-                label="View All Reviews"
-                onPress={openReviewsModal}
+            <Text style={styles.completionHint}>
+              {completion.missingFields.length > 0
+                ? `Missing: ${completion.missingFields.slice(0, 4).join(', ')}${completion.missingFields.length > 4 ? ` +${completion.missingFields.length - 4} more` : ''}`
+                : 'Your partner profile is 100% complete and up to date.'}
+            </Text>
+          </View>
+
+          {/* 3.4 ACCOUNT & PERSONAL DETAILS */}
+          <SectionCard
+            title="Account & Personal Details"
+            subtitle="Identity, contact & demographic record"
+            icon={<User size={17} color={PALETTE.forest} />}
+            actionLabel="Edit"
+            onActionPress={() => openEditorModal('profile')}>
+            <View style={styles.detailGrid}>
+              <DetailGridCell
+                label="USERNAME"
+                value={profile.username || profile.account?.username}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="FULL NAME"
+                value={profile.fullName}
+                twoColumn={twoColumn}
+                highlight
+              />
+              <DetailGridCell
+                label="EMAIL"
+                value={profile.email || profile.account?.email}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="MOBILE NUMBER"
+                value={profile.phone}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="PHONE VERIFIED"
+                value={profile.phoneVerified ? 'Yes (OTP Verified)' : 'No'}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="DATE OF BIRTH"
+                value={formattedDob}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="AGE"
+                value={resolvedAge !== null ? `${resolvedAge} years` : ''}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="GENDER"
+                value={profile.gender}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="PREFERRED LANGUAGE"
+                value={profile.preferredLanguage}
+                twoColumn={twoColumn}
               />
             </View>
-          ) : profileTab === 'Experience' ? (
-            <View style={styles.groupBlock}>
-              <Text style={Typography.cardTitle}>Childcare Experience</Text>
-              <Text style={Typography.caption}>
-                Experience: {profile.experienceDuration} ({profile.experienceYears} yrs)
-              </Text>
-              <Text style={Typography.caption}>
-                Skills: {profile.skills.join(', ')}
-              </Text>
-              <Text style={Typography.caption}>
-                Care types: {profile.preferredCare.join(', ')}
-              </Text>
-              <Text style={Typography.caption}>
-                Languages: {profile.languages.join(', ')}
-              </Text>
-              <Text style={Typography.caption}>
-                Service areas: {profile.serviceAreas.join(', ')}
+          </SectionCard>
+
+          {/* 3.3 ADDRESS & EMERGENCY CONTACT */}
+          <SectionCard
+            title="Address & Emergency Contact"
+            subtitle="Residential details & safety contact"
+            icon={<MapPin size={17} color={PALETTE.forest} />}
+            actionLabel="Edit"
+            onActionPress={() => openEditorModal('profile')}>
+            <View style={styles.detailGrid}>
+              <DetailGridCell
+                label="ADDRESS"
+                value={profile.address}
+                twoColumn={false}
+              />
+              <DetailGridCell
+                label="LOCALITY"
+                value={profile.locality || profile.serviceAreas?.[0]}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="CITY"
+                value={profile.city}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="STATE"
+                value={profile.state}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="PIN CODE"
+                value={profile.pincode}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="EMERGENCY CONTACT"
+                value={emergencyDisplay}
+                twoColumn={false}
+              />
+            </View>
+          </SectionCard>
+
+          {/* 3.5 PROFESSIONAL INFORMATION */}
+          <SectionCard
+            title="Professional Profile"
+            subtitle="Experience, care expertise & service zones"
+            icon={<Briefcase size={17} color={PALETTE.forest} />}
+            actionLabel="Edit"
+            onActionPress={() => openEditorModal('profile')}>
+            <View style={styles.detailGrid}>
+              <DetailGridCell
+                label="YEARS OF EXPERIENCE"
+                value={
+                  typeof profile.experienceYears === 'number'
+                    ? `${profile.experienceYears} years (${profile.experienceDuration})`
+                    : profile.experienceDuration
+                }
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="SERVICE RADIUS"
+                value={
+                  typeof profile.serviceRadiusKm === 'number' &&
+                  profile.serviceRadiusKm > 0
+                    ? `${profile.serviceRadiusKm} km`
+                    : ''
+                }
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="PREVIOUS EXPERIENCE"
+                value={profile.previousExperience}
+                twoColumn={false}
+              />
+            </View>
+
+            <ChipList
+              label="PREFERRED WORK TYPE"
+              items={
+                profile.preferredWorkType
+                  ? profile.preferredWorkType
+                      .split(',')
+                      .map(s => s.trim())
+                      .filter(Boolean)
+                  : []
+              }
+            />
+            <ChipList label="CARE TYPES" items={careTypesDisplay} tone="sage" />
+            <ChipList label="AGE GROUPS" items={ageGroupsDisplay} />
+            <ChipList label="QUALIFICATIONS & SKILLS" items={qualificationsDisplay} />
+            <ChipList label="LANGUAGES" items={profile.languages} tone="sage" />
+            <ChipList label="SERVICE AREAS" items={profile.serviceAreas} />
+            <ChipList label="WORK ARRANGEMENTS" items={arrangementsDisplay} tone="sage" />
+          </SectionCard>
+
+          {/* 3.8 INTRODUCTION / CARE BIO */}
+          <SectionCard
+            title="Introduction & Care Bio"
+            subtitle={hasPendingBioChange ? 'Pending review' : 'Visible to families'}
+            icon={<MessageSquareText size={17} color={PALETTE.forest} />}
+            actionLabel="Edit Bio"
+            onActionPress={() => openEditorModal('profile')}>
+            <View style={styles.bioQuoteBox}>
+              <Text
+                style={[
+                  styles.bioQuoteText,
+                  !profile.bio?.trim() && { color: PALETTE.mutedText },
+                ]}>
+                {profile.bio?.trim() || 'Not added yet. Share your caregiving experience with families.'}
               </Text>
             </View>
-          ) : null}
+            {hasPendingBioChange ? (
+              <View style={styles.pendingBanner}>
+                <Clock size={14} color="#8C5B08" />
+                <Text style={styles.pendingBannerText}>
+                  Your updated care bio request is pending Super Admin review.
+                </Text>
+              </View>
+            ) : null}
+          </SectionCard>
 
-          {/* Group 1: Professional Information */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <Award size={18} color={Colors.forestDeep} />,
-              'Experience',
-              pendingApprovals.experience ? 'Pending approval' : profile.experienceDuration,
-              () => openEditor('experience'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <HeartHandshake size={18} color={Colors.forestDeep} />,
-              'Skills',
-              pendingApprovals.skills ? 'Pending approval' : `${profile.skills.length} selected`,
-              () => openEditor('skills'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <Globe size={18} color={Colors.forestDeep} />,
-              'Languages',
-              pendingApprovals.languages
-                ? 'Pending approval'
-                : profile.languages.slice(0, 2).join(', '),
-              () => openEditor('languages'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <ClockIcon />,
-              'Care preferences',
-              pendingApprovals.carePrefs
-                ? 'Pending approval'
-                : profile.preferredCare.slice(0, 2).join(', '),
-              () => openEditor('carePrefs'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <MapPin size={18} color={Colors.forestDeep} />,
-              'Service locations',
-              pendingApprovals.locations
-                ? 'Pending approval'
-                : `${profile.serviceAreas.length} zones`,
-              () => openEditor('locations'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <MessageSquareText size={18} color={Colors.forestDeep} />,
-              'Introduction',
-              pendingApprovals.intro
-                ? 'Pending approval'
-                : profile.bio
-                  ? 'Added'
-                  : 'Write bio',
-              () => openEditor('intro'),
-            )}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+          {/* 3.6 AVAILABILITY & SCHEDULE */}
+          <SectionCard
+            title="Availability & Schedule"
+            subtitle={bookingAvailable ? 'Available for Bookings' : 'Offline'}
+            icon={<CalendarClock size={17} color={PALETTE.forest} />}
+            actionLabel="Update"
+            onActionPress={openAvailabilityModal}>
+            <View style={styles.detailGrid}>
+              <DetailGridCell
+                label="BOOKING AVAILABILITY"
+                value={
+                  bookingAvailable
+                    ? 'Available for Bookings'
+                    : verifApproved
+                      ? 'Currently Offline'
+                      : 'Locked Until Verification Approval'
+                }
+                twoColumn={twoColumn}
+                highlight={bookingAvailable}
+              />
+              <DetailGridCell
+                label="WORKING TIMINGS"
+                value={availTimingsText}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="AVAILABLE DAYS"
+                value={availDaysText}
+                twoColumn={false}
+              />
+              <DetailGridCell
+                label="SERVICE RADIUS"
+                value={
+                  profile.serviceRadiusKm
+                    ? `${profile.serviceRadiusKm} km`
+                    : ''
+                }
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="SERVICE LOCATIONS"
+                value={profile.serviceAreas.join(', ')}
+                twoColumn={twoColumn}
+              />
+            </View>
+          </SectionCard>
 
-          {/* Group 1B: Additional Services */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <Award size={18} color={Colors.forestDeep} />,
-              'Cooking Assistance',
-              profile.additionalServices?.cookingAssistance?.enabled
-                ? profile.additionalServices.cookingAssistance.approvalStatus === 'PENDING'
-                  ? 'Pending'
-                  : 'Available'
-                : 'Not offered',
-              () => openEditor('additionalServices'),
+          {/* 3.7 PROFESSIONAL RATES (ALL 10 INR RATES — LOCKED UNTIL APPROVED) */}
+          <SectionCard
+            title="Professional Rates"
+            subtitle={
+              verifApproved
+                ? 'All configured work arrangement rates'
+                : 'Rates and work arrangements unlock after Super Admin approval'
+            }
+            icon={<IndianRupee size={17} color={PALETTE.forest} />}
+            actionLabel={verifApproved ? 'Edit Rates' : undefined}
+            onActionPress={verifApproved ? () => openEditorModal('pricing') : undefined}>
+            {verifApproved ? (
+              <View style={styles.detailGrid}>
+                {rateItems.map(item => (
+                  <View
+                    key={item.label}
+                    style={[styles.rateCell, twoColumn && styles.detailCellHalf]}>
+                    <Text style={styles.detailLabel}>
+                      {item.label.toUpperCase()}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.rateValue,
+                        item.value === 'Not set' && styles.detailValueMuted,
+                      ]}>
+                      {item.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.pendingBanner}>
+                <Lock size={14} color="#8C5B08" />
+                <Text style={styles.pendingBannerText}>
+                  Pricing and work-arrangement rates can be configured after your application is verified and approved.
+                </Text>
+              </View>
             )}
-            <HairlineDivider />
-            {renderRow(
-              <HeartHandshake size={18} color={Colors.forestDeep} />,
-              'Light Housekeeping',
-              profile.additionalServices?.lightHousekeeping?.enabled
-                ? profile.additionalServices.lightHousekeeping.approvalStatus === 'PENDING'
-                  ? 'Pending'
-                  : 'Available'
-                : 'Not offered',
-              () => openEditor('additionalServices'),
-            )}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+          </SectionCard>
 
-          {/* Group 1C: Career, Safety & Reputation */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <Award size={18} color={Colors.forestDeep} />,
+          {/* 3.9 KYC & DOCUMENTS */}
+          <SectionCard
+            title="KYC & Documents"
+            subtitle={`${verifReady.readyCount}/${verifReady.total} screening items ready`}
+            icon={<FileCheck2 size={17} color={PALETTE.forest} />}
+            actionLabel="Manage"
+            onActionPress={openVerificationCentre}>
+            <View style={styles.docList}>
+              {kycDocRows.map(doc => {
+                const status = normalizeDocStatus(doc.record, doc.fallbackStatus);
+                const tone = docStatusTone(status);
+                const isExpanded = expandedDocKey === doc.key;
+                return (
+                  <View key={doc.key} style={styles.docCard}>
+                    <TouchableOpacity
+                      style={styles.docRowTop}
+                      onPress={() => {
+                        LayoutAnimation.configureNext(
+                          LayoutAnimation.Presets.easeInEaseOut,
+                        );
+                        setExpandedDocKey(isExpanded ? null : doc.key);
+                      }}
+                      activeOpacity={0.75}>
+                      <FileText size={16} color={PALETTE.secondaryForest} />
+                      <Text style={styles.docTitle}>{doc.label}</Text>
+                      <View
+                        style={[
+                          styles.docStatusBadge,
+                          { backgroundColor: tone.bg },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.docStatusText,
+                            { color: tone.text },
+                          ]}>
+                          {status}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    {isExpanded ? (
+                      <View style={styles.docExpandedBody}>
+                        <Text style={styles.docMetaLine}>
+                          File: {doc.record?.name || doc.record?.fileName || 'Not uploaded'}
+                        </Text>
+                        <Text style={styles.docMetaLine}>
+                          Uploaded: {formatReadableTimestamp(doc.record?.uploadedAt)}
+                        </Text>
+                        {doc.record?.mimeType ? (
+                          <Text style={styles.docMetaLine}>
+                            Format: {doc.record.mimeType}
+                          </Text>
+                        ) : null}
+                        {doc.record?.reviewedByName ? (
+                          <Text style={styles.docMetaLine}>
+                            Reviewed by: {doc.record.reviewedByName} (
+                            {formatReadableTimestamp(doc.record.reviewedAt)})
+                          </Text>
+                        ) : null}
+                        {doc.record?.reviewNote ? (
+                          <Text
+                            style={[
+                              styles.docMetaLine,
+                              status === 'Rejected' && {
+                                color: PALETTE.terracotta,
+                              },
+                            ]}>
+                            Review note: {doc.record.reviewNote}
+                          </Text>
+                        ) : null}
+                        {docReplaceError && expandedDocKey === doc.key ? (
+                          <Text style={[styles.docMetaLine, { color: PALETTE.terracotta }]}>
+                            {docReplaceError}
+                          </Text>
+                        ) : null}
+                        <ProtectedDocumentPreview
+                          label={doc.label}
+                          record={doc.record}
+                          accessToken={session?.accessToken}
+                          cacheVersion={profile.updatedAt || profile.submittedAt}
+                          replacing={replacingDocKey === doc.key}
+                          onReplace={
+                            uploadProfilePhoto
+                              ? async () => {
+                                  setDocReplaceError(null);
+                                  const picked = await pickWithChooser({
+                                    title: `Replace ${doc.label}`,
+                                    imagesOnly: doc.key === 'profilePhoto',
+                                  });
+                                  if (picked.cancelled) {
+                                    return;
+                                  }
+                                  if (picked.error || !picked.asset) {
+                                    setDocReplaceError(
+                                      picked.error || 'Unable to select document.',
+                                    );
+                                    return;
+                                  }
+                                  const docTypeMap: Record<
+                                    string,
+                                    | 'PROFILE_PHOTO'
+                                    | 'POLICE_VERIFICATION'
+                                    | 'FITNESS_DOCUMENT'
+                                    | 'IDENTITY_PROOF'
+                                    | 'ADDRESS_PROOF'
+                                    | 'EXPERIENCE_CERTIFICATE'
+                                  > = {
+                                    profilePhoto: 'PROFILE_PHOTO',
+                                    policeVerification: 'POLICE_VERIFICATION',
+                                    medicalFitness: 'FITNESS_DOCUMENT',
+                                    identityProof: 'IDENTITY_PROOF',
+                                    addressProof: 'ADDRESS_PROOF',
+                                    experienceCertificate: 'EXPERIENCE_CERTIFICATE',
+                                  };
+                                  setReplacingDocKey(doc.key);
+                                  try {
+                                    await uploadProfilePhoto({
+                                      uri: picked.asset.uri,
+                                      type: picked.asset.mimeType,
+                                      fileName: picked.asset.fileName,
+                                      documentType: docTypeMap[doc.key] || 'IDENTITY_PROOF',
+                                    });
+                                  } catch (err) {
+                                    setDocReplaceError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Unable to replace document.',
+                                    );
+                                  } finally {
+                                    setReplacingDocKey(null);
+                                  }
+                                }
+                              : undefined
+                          }
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </SectionCard>
+
+          {/* 3.10 VERIFICATION STATUS & PROFILE CHANGE REQUESTS */}
+          <SectionCard
+            title="Verification & Account Status"
+            subtitle={profile.verification.statusHeadline}
+            icon={<ShieldCheck size={17} color={PALETTE.forest} />}
+            defaultOpen={false}>
+            <View style={styles.detailGrid}>
+              <DetailGridCell
+                label="APPLICATION STATUS"
+                value={
+                  profile.applicationStatus || profile.verification.overallState
+                }
+                twoColumn={twoColumn}
+                highlight
+              />
+              <DetailGridCell
+                label="ACCOUNT STATUS"
+                value={
+                  profile.accountActive === false ? 'Inactive' : 'Active'
+                }
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="VERIFICATION STATUS"
+                value={profile.verification.statusHeadline}
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="SUBMISSION DATE"
+                value={
+                  profile.submittedAt
+                    ? formatReadableTimestamp(profile.submittedAt)
+                    : profile.verification.submittedAtLabel
+                }
+                twoColumn={twoColumn}
+              />
+              <DetailGridCell
+                label="VERIFICATION DATE"
+                value={
+                  profile.verifiedAt
+                    ? formatReadableTimestamp(profile.verifiedAt)
+                    : profile.verification.reviewedAtLabel
+                }
+                twoColumn={twoColumn}
+              />
+              {profile.adminNote ? (
+                <DetailGridCell
+                  label="ADMIN NOTE"
+                  value={profile.adminNote}
+                  twoColumn={false}
+                />
+              ) : null}
+            </View>
+
+            {changeRequests.length > 0 ? (
+              <View style={styles.crListWrap}>
+                <Text style={styles.detailLabel}>PROFILE CHANGE REQUESTS</Text>
+                {changeRequests.map(req => (
+                  <View key={req.id} style={styles.crCard}>
+                    <View style={styles.crHeader}>
+                      <Text style={styles.crTitle}>{req.fieldLabel}</Text>
+                      <View
+                        style={[
+                          styles.docStatusBadge,
+                          {
+                            backgroundColor:
+                              req.status === 'APPROVED'
+                                ? PALETTE.lightSage
+                                : req.status === 'REJECTED'
+                                  ? PALETTE.dangerBg
+                                  : PALETTE.goldBg,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.docStatusText,
+                            {
+                              color:
+                                req.status === 'APPROVED'
+                                  ? PALETTE.forest
+                                  : req.status === 'REJECTED'
+                                    ? PALETTE.terracotta
+                                    : '#8C5B08',
+                            },
+                          ]}>
+                          {req.status === 'PENDING'
+                            ? 'Pending Approval'
+                            : req.status === 'APPROVED'
+                              ? 'Approved'
+                              : 'Rejected'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.crMeta}>Previous: {req.previousValue}</Text>
+                    <Text style={styles.crMeta}>Requested: {req.requestedValue}</Text>
+                    <Text style={styles.crMeta}>Reason: {req.reason}</Text>
+                    {req.rejectionReason ? (
+                      <Text style={[styles.crMeta, { color: PALETTE.terracotta }]}>
+                        Rejection reason: {req.rejectionReason}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </SectionCard>
+
+          {/* WORKSPACE, LEARNING, WALLET & SUPPORT */}
+          <View style={styles.menuCard}>
+            {renderMenuRow(
+              <Award size={18} color={PALETTE.forest} />,
               'Appuge Learning Academy',
               '6 courses',
               () => setAcademyOpen(true),
             )}
             <HairlineDivider />
-            {renderRow(
-              <ShieldCheck size={18} color={Colors.dangerText} />,
+            {renderMenuRow(
+              <ShieldCheck size={18} color={PALETTE.terracotta} />,
               'Safety & Emergency Centre',
               'SOS & Support',
               () => setSafetyOpen(true),
             )}
             <HairlineDivider />
-            {renderRow(
-              <HeartHandshake size={18} color={Colors.forestDeep} />,
-              'Reputation & Achievements',
-              `${performanceMetrics?.completedBookingsCount ?? 0} completed`,
-              openReviewsModal,
-            )}
-          </View>
-
-          {/* Group 2: Account & Security */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <ShieldCheck size={18} color={Colors.forestDeep} />,
-              'Verification centre',
-              verifApproved ? 'Approved' : 'Open',
-              openVerificationCentre,
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <FileCheck2 size={18} color={Colors.forestDeep} />,
-              'Document status',
-              `${verifReady.readyCount}/${verifReady.total} items`,
-              openVerificationCentre,
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <Phone size={18} color={Colors.forestDeep} />,
-              'Contact details',
-              profile.city,
-              () => openEditor('contact'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <Lock size={18} color={Colors.forestDeep} />,
-              'Privacy',
-              'Protected',
-              () => openEditor('privacy'),
-            )}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-
-          {/* Group 3: Preferences */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <CalendarClock size={18} color={Colors.forestDeep} />,
-              'Availability settings',
-              `${profile.workingHours.activeDays.length} days`,
-              openAvailabilityModal,
-            )}
-            <HairlineDivider />
-            {renderRow(
+            {renderMenuRow(
               <Star
                 size={18}
-                color={Colors.champagneGold}
-                fill={Colors.champagneGold}
+                color={PALETTE.gold}
+                fill={PALETTE.gold}
               />,
-              'My reviews',
+              'My Reviews & Reputation',
               performanceMetrics.averageRating
                 ? `${performanceMetrics.averageRating.toFixed(1)} / 5 (${performanceMetrics.reviewsCount})`
                 : 'No reviews yet',
               openReviewsModal,
             )}
             <HairlineDivider />
-            {renderRow(
-              <Bell size={18} color={Colors.forestDeep} />,
-              'Notifications',
-              notificationPrefs.pushNotificationsEnabled ? 'On' : 'Paused',
-              () => openEditor('notifications'),
-            )}
-            <HairlineDivider />
-            {renderRow(
-              <BadgeCheck size={18} color={Colors.forestDeep} />,
-              'Subscription history',
+            {renderMenuRow(
+              <BadgeCheck size={18} color={PALETTE.forest} />,
+              'Subscription History',
               profile.subscription.status === 'ACTIVE' ? 'Active' : '₹29/mo',
               openSubscriptionModal,
             )}
             <HairlineDivider />
-            {renderRow(
-              <Wallet size={18} color={Colors.forestDeep} />,
-              'Payments & wallet',
+            {renderMenuRow(
+              <Wallet size={18} color={PALETTE.forest} />,
+              'Payments & Wallet',
               formatPaiseToINR(payments?.wallet.availableBalancePaise ?? 0),
               () => onNavigateTab('Payments'),
             )}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-
-          {/* Group 4: Support */}
-          <View style={styles.groupBlock}>
-            {renderRow(
-              <HelpCircle size={18} color={Colors.forestDeep} />,
-              'Help centre',
+            <HairlineDivider />
+            {renderMenuRow(
+              <Bell size={18} color={PALETTE.forest} />,
+              'Notifications',
+              notificationPrefs.pushNotificationsEnabled ? 'On' : 'Paused',
+              () => setUtilitySheet('notifications'),
+            )}
+            <HairlineDivider />
+            {renderMenuRow(
+              <Lock size={18} color={PALETTE.forest} />,
+              'Privacy & Safety',
+              'Protected',
+              () => setUtilitySheet('privacy'),
+            )}
+            <HairlineDivider />
+            {renderMenuRow(
+              <HelpCircle size={18} color={PALETTE.forest} />,
+              'Help Centre',
               '',
-              () => openEditor('help'),
+              () => setUtilitySheet('help'),
             )}
             <HairlineDivider />
-            {renderRow(
-              <PhoneCall size={18} color={Colors.forestDeep} />,
-              'Contact support',
+            {renderMenuRow(
+              <PhoneCall size={18} color={PALETTE.forest} />,
+              'Contact Support',
               'Care Concierge',
-              () => openEditor('support'),
+              () => setUtilitySheet('support'),
             )}
             <HairlineDivider />
-            {renderRow(
-              <AlertTriangle size={18} color={Colors.forestDeep} />,
-              'Report an issue',
+            {renderMenuRow(
+              <AlertTriangle size={18} color={PALETTE.forest} />,
+              'Report an Issue',
               incidents.length > 0 ? `${incidents.length} logged` : '',
-              () => openEditor('issue'),
+              () => setUtilitySheet('issue'),
             )}
             <HairlineDivider />
-            {renderRow(
-              <LogOut size={18} color={Colors.terracottaDeep} />,
+            {renderMenuRow(
+              <LogOut size={18} color={PALETTE.terracotta} />,
               'Logout',
               '',
               () => setLogoutSheetOpen(true),
               true,
             )}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+          </View>
         </GentleEntrance>
       </ScrollView>
 
-      {/* Sheets */}
+      {/* Utility Bottom Sheets */}
       <BottomSheetModal
-        visible={sheet === 'experience'}
-        onClose={() => setSheet(null)}
-        title="Experience Duration">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <View style={styles.chipWrap}>
-          {EXPERIENCE_DURATION_OPTIONS.map(opt => (
-            <SelectionChip
-              key={opt.bucket}
-              label={opt.bucket}
-              selected={draftExperienceDuration === opt.bucket}
-              onPress={() => setDraftExperienceDuration(opt.bucket)}
-            />
-          ))}
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-        {renderChangeReasonSection(
-          profile.experienceDuration,
-          draftExperienceDuration,
-          'Please explain why you want to update your experience duration...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          onPress={() =>
-            submitForAdminApproval(
-              'experience',
-              'Experience',
-              profile.experienceDuration,
-              draftExperienceDuration,
-            )
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'skills'}
-        onClose={() => setSheet(null)}
-        title="Care Skills">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <View style={styles.chipWrap}>
-          {EXPERIENCE_SKILL_OPTIONS.map(s => (
-            <SelectionChip
-              key={s}
-              label={s}
-              selected={draftSkills.includes(s)}
-              onPress={() => toggleSkill(s)}
-            />
-          ))}
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-        {renderChangeReasonSection(
-          `${profile.skills.length} selected`,
-          `${draftSkills.length} selected`,
-          'Please explain why you want to update your skills...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          onPress={() =>
-            submitForAdminApproval(
-              'skills',
-              'Skills',
-              profile.skills.join(', '),
-              draftSkills.join(', '),
-            )
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'languages'}
-        onClose={() => setSheet(null)}
-        title="Languages">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <View style={styles.chipWrap}>
-          {PARTNER_LANGUAGES.map(l => (
-            <SelectionChip
-              key={l}
-              label={l}
-              selected={draftLanguages.includes(l)}
-              onPress={() => toggleLanguage(l)}
-            />
-          ))}
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-        {renderChangeReasonSection(
-          profile.languages.join(', '),
-          draftLanguages.join(', '),
-          'Please explain why you want to update your languages...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          onPress={() =>
-            submitForAdminApproval(
-              'languages',
-              'Languages',
-              profile.languages.join(', '),
-              draftLanguages.join(', '),
-            )
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'carePrefs'}
-        onClose={() => setSheet(null)}
-        title="Preferred Care">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <View style={styles.chipWrap}>
-          {PREFERRED_CARE_OPTIONS.map(opt => (
-            <SelectionChip
-              key={opt.id}
-              label={opt.id}
-              selected={draftCarePrefs.includes(opt.id)}
-              onPress={() => toggleCare(opt.id)}
-            />
-          ))}
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-        {renderChangeReasonSection(
-          profile.preferredCare.join(', '),
-          draftCarePrefs.join(', '),
-          'Please explain why you want to update your care preferences...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          onPress={() =>
-            submitForAdminApproval(
-              'carePrefs',
-              'Care preferences',
-              profile.preferredCare.join(', '),
-              draftCarePrefs.join(', '),
-            )
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'locations'}
-        onClose={() => setSheet(null)}
-        title="Service Locations">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <AtelierSearchBar
-          value={localitySearch}
-          onChangeText={setLocalitySearch}
-          placeholder="Search localities..."
-        />
-        <ScrollView style={{ maxHeight: 260 }}>
-          <View style={styles.chipWrap}>
-            {filteredLocalities.map(area => (
-              <SelectionChip
-                key={area}
-                label={area}
-                selected={draftLocations.includes(area)}
-                onPress={() => toggleArea(area)}
-              />
-            ))}
-            <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-        </ScrollView>
-        {renderChangeReasonSection(
-          `${profile.serviceAreas.length} zones`,
-          `${draftLocations.length} zones`,
-          'Please explain why you want to update your service locations...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          onPress={() =>
-            submitForAdminApproval(
-              'locations',
-              'Service locations',
-              profile.serviceAreas.join(', '),
-              draftLocations.join(', '),
-            )
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'intro'}
-        onClose={() => setSheet(null)}
-        title="Introduction">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval and will not apply directly.
-        </Text>
-        <AtelierTextInput
-          label="YOUR CARE BIO"
-          helperRight={`${draftBio.length} / 240`}
-          value={draftBio}
-          onChangeText={setDraftBio}
-          multiline
-          maxLength={240}
-        />
-        {renderChangeReasonSection(
-          profile.bio ? 'Added' : 'Empty',
-          draftBio.trim() ? 'Updated bio' : 'Empty',
-          'Please explain why you want to update your introduction...',
-        )}
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          disabled={changeReason.trim().length < 10}
-          loading={busy}
-          onPress={() =>
-            submitForAdminApproval('intro', 'Introduction', profile.bio, draftBio.trim())
-          }
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'additionalServices'}
-        onClose={() => setSheet(null)}
-        title="Additional Services">
-        <Text style={styles.approvalNotice}>
-          Updates require Super Admin approval before updating your live profile.
-        </Text>
-        <ScrollView style={{ maxHeight: 380 }}>
-          <AdditionalServicesSelector
-            value={draftAdditionalServices}
-            onChange={setDraftAdditionalServices}
-          />
-        </ScrollView>
-        <AtelierButton
-          label="Submit for Super Admin Approval"
-          onPress={() => {
-            setSheet(null);
-            Alert.alert(
-              'Submitted for Super Admin Approval',
-              'Your Additional Services preferences have been sent to the Super Admin for review.',
-            );
-          }}
-        />
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'contact'}
-        onClose={() => setSheet(null)}
-        title="Contact Details">
-        <View style={styles.infoBox}>
-          <Text style={Typography.label}>REGISTERED MOBILE</Text>
-          <Text style={Typography.bodyStrong}>{profile.phone}</Text>
-          <HairlineDivider />
-          <Text style={Typography.label}>CITY</Text>
-          <Text style={Typography.bodyStrong}>{profile.city}</Text>
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={sheet === 'privacy'}
-        onClose={() => setSheet(null)}
+        visible={utilitySheet === 'privacy'}
+        onClose={() => setUtilitySheet(null)}
         title="Privacy & Safety">
-        <Text style={Typography.body}>
-          Verification documents are encrypted and reviewed solely by Appuge Trust & Safety Operations. Exact home addresses are hidden until family confirmation.
+        <Text style={styles.sheetBodyText}>
+          Verification documents are encrypted and reviewed solely by Appuge
+          Trust & Safety Operations. Exact home addresses are hidden until
+          family confirmation.
         </Text>
       </BottomSheetModal>
 
       <BottomSheetModal
-        visible={sheet === 'notifications'}
-        onClose={() => setSheet(null)}
+        visible={utilitySheet === 'notifications'}
+        onClose={() => setUtilitySheet(null)}
         title="Notification Preferences">
-        <View style={styles.prefSwitchList}>
+        <View style={{ gap: Spacing.sm }}>
           {[
             {
               key: 'pushNotificationsEnabled' as const,
@@ -1165,75 +1431,53 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             { key: 'subscriptionAlerts' as const, label: 'Membership renewals' },
           ].map(item => (
             <View key={item.key} style={styles.switchRow}>
-              <Text style={Typography.bodyStrong}>{item.label}</Text>
+              <Text style={styles.switchRowLabel}>{item.label}</Text>
               <Switch
                 value={Boolean(notificationPrefs[item.key])}
                 onValueChange={v =>
                   updateNotificationPrefs({ [item.key]: v })
                 }
-                trackColor={{ false: Colors.border, true: Colors.sage }}
-                thumbColor={Colors.ivory}
+                trackColor={{ false: '#D8CFC1', true: PALETTE.sage }}
+                thumbColor={PALETTE.cream}
               />
-              <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+            </View>
           ))}
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+        </View>
       </BottomSheetModal>
 
       <BottomSheetModal
-        visible={sheet === 'help'}
-        onClose={() => setSheet(null)}
+        visible={utilitySheet === 'help'}
+        onClose={() => setUtilitySheet(null)}
         title="Help Centre">
         <View style={{ gap: Spacing.sm }}>
           <ExpandableSection title="How do I receive customer enquiries?">
-            <Text style={Typography.body}>
-              Complete your 7-step profile, pass Appuge Safety verification, keep your ₹29/month membership active, and stay Online.
+            <Text style={styles.sheetBodyText}>
+              Complete your profile, pass Appuge Safety verification, keep your
+              ₹29/month membership active, and stay Online.
             </Text>
           </ExpandableSection>
           <ExpandableSection title="When does verification approve?">
-            <Text style={Typography.body}>
-              Our Safety Operations team reviews Identity, Address, References, Consent, and Fitness items within 24–48 hours.
+            <Text style={styles.sheetBodyText}>
+              Our Safety Operations team reviews Identity, Address, References,
+              Consent, Fitness, and Police documents within 24–48 hours.
             </Text>
           </ExpandableSection>
-          <LearningAcademyModal
-        visible={academyOpen}
-        onClose={() => setAcademyOpen(false)}
-      />
-      <SafetyCentreModal
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-      />
-    </View>
+        </View>
       </BottomSheetModal>
 
       <BottomSheetModal
-        visible={sheet === 'support'}
-        onClose={() => setSheet(null)}
+        visible={utilitySheet === 'support'}
+        onClose={() => setUtilitySheet(null)}
         title="Contact Support">
-        <Text style={Typography.body}>
+        <Text style={styles.sheetBodyText}>
           Reach the Appuge Caregiver Desk between 7:00 AM and 10:00 PM daily.
         </Text>
         <AtelierButton
           label={`Call ${APPUGE_ECOSYSTEM.conciergePhoneDisplay}`}
           onPress={() => {
-            Linking.openURL(`tel:${APPUGE_ECOSYSTEM.conciergePhoneDial}`).catch(
-              () => {},
-            );
+            Linking.openURL(
+              `tel:${APPUGE_ECOSYSTEM.conciergePhoneDial}`,
+            ).catch(() => {});
           }}
         />
         <AtelierButton
@@ -1248,10 +1492,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       </BottomSheetModal>
 
       <BottomSheetModal
-        visible={sheet === 'issue'}
+        visible={utilitySheet === 'issue'}
         onClose={() => {
           setIssueError(null);
-          setSheet(null);
+          setUtilitySheet(null);
         }}
         title="Report an Issue">
         <AtelierTextInput
@@ -1274,9 +1518,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           multiline
         />
         {issueError ? (
-          <Text
-            style={[Typography.captionStrong, { color: Colors.dangerText }]}
-            accessibilityRole="alert">
+          <Text style={styles.issueErrorText} accessibilityRole="alert">
             {issueError}
           </Text>
         ) : null}
@@ -1301,7 +1543,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               if (ok) {
                 setIssueTitle('');
                 setIssueDesc('');
-                setSheet(null);
+                setUtilitySheet(null);
               }
             } finally {
               setBusy(false);
@@ -1322,6 +1564,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           await signOut();
         }}
       />
+
       <LearningAcademyModal
         visible={academyOpen}
         onClose={() => setAcademyOpen(false)}
@@ -1331,224 +1574,590 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         onClose={() => setSafetyOpen(false)}
       />
       <EditNannyProfileModal
-        visible={editProfileOpen}
-        onClose={() => setEditProfileOpen(false)}
+        visible={editModalOpen}
+        initialTab={editModalTab}
+        onClose={() => setEditModalOpen(false)}
       />
+      <FileSourcePickerSheet {...sheetProps} />
     </View>
   );
 };
 
-const ClockIcon = () => (
-  <CalendarClock size={18} color={Colors.forestDeep} />
-);
-
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: Colors.ivory,
+    backgroundColor: PALETTE.cream,
+  },
+  loadingRoot: {
+    flex: 1,
+    backgroundColor: PALETTE.cream,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.lg,
+  },
+  skeletonWrap: {
+    gap: 14,
+  },
+  skeletonHero: {
+    height: 180,
+    borderRadius: Radii.xl,
+    backgroundColor: PALETTE.warmCream,
+  },
+  skeletonBar: {
+    height: 76,
+    borderRadius: Radii.lg,
+    backgroundColor: PALETTE.warmCream,
+  },
+  skeletonCard: {
+    height: 120,
+    borderRadius: Radii.lg,
+    backgroundColor: PALETTE.warmCream,
+  },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  emptyTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 20,
+    color: PALETTE.forest,
+  },
+  emptyDesc: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 14,
+    color: PALETTE.mutedText,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  retryBtn: {
+    marginTop: 18,
+    backgroundColor: PALETTE.forest,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: Radii.lg,
+  },
+  retryBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    color: PALETTE.cream,
+    fontSize: 15,
+  },
+  signOutLink: {
+    marginTop: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  signOutLinkText: {
+    fontFamily: FontFamilies.sansMedium,
+    color: PALETTE.terracotta,
+    fontSize: 14,
   },
   scrollContent: {
     paddingHorizontal: Spacing.base,
     paddingTop: Spacing.sm,
     paddingBottom: Spacing.xxxl,
-    gap: Spacing.lg,
+    gap: Spacing.md,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  pageTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 26,
+    color: PALETTE.forest,
+  },
+  pageSub: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.sage,
+  },
   stack: {
-    gap: Spacing.lg,
+    gap: 14,
   },
-  compareBox: {
-    backgroundColor: Colors.softAqua,
-    borderRadius: Radii.md,
-    padding: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.coolSilver,
-    gap: 2,
-  },
-  heroCenter: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: Spacing.sm,
-  },
-  igHeaderCard: {
-    backgroundColor: Colors.surface,
+  heroCard: {
+    backgroundColor: PALETTE.white,
     borderRadius: Radii.xl,
     padding: Spacing.md,
     borderWidth: 1,
-    borderColor: Colors.coolSilver,
+    borderColor: PALETTE.border,
     gap: Spacing.md,
+    ...Shadows.card,
   },
-  igTopRow: {
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
+    gap: 14,
   },
-  igStatsRow: {
+  avatarRing: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 2,
+    borderColor: PALETTE.blush,
+    padding: 2,
+    backgroundColor: PALETTE.warmCream,
+  },
+  avatarInner: {
     flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  igStatCell: {
-    alignItems: 'center',
-    gap: 2,
-  },
-  igStatValue: {
-    fontFamily: FontFamilies.serif,
-    fontSize: 18,
-    color: Colors.midnightNavy,
-  },
-  igActionRow: {
-    flexDirection: 'row',
-    gap: Spacing.xs,
-  },
-  igPrimaryBtn: {
-    flex: 1,
-    backgroundColor: Colors.midnightNavy,
-    borderRadius: Radii.md,
-    paddingVertical: 9,
-    alignItems: 'center',
-  },
-  igPrimaryBtnText: {
-    ...Typography.captionStrong,
-    color: Colors.inkInverse,
-  },
-  igSecondaryBtn: {
-    flex: 1,
-    backgroundColor: Colors.softAqua,
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    borderColor: Colors.coolSilver,
-    paddingVertical: 9,
-    alignItems: 'center',
-  },
-  igSecondaryBtnText: {
-    ...Typography.captionStrong,
-    color: Colors.midnightNavy,
-  },
-  igTabBar: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: Colors.coolSilver,
-    paddingTop: Spacing.xs,
-  },
-  igTabItem: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  igTabItemActive: {
-    borderBottomColor: Colors.midnightNavy,
-  },
-  igTabText: {
-    ...Typography.caption,
-    color: Colors.inkSecondary,
-  },
-  igTabTextActive: {
-    ...Typography.captionStrong,
-    color: Colors.midnightNavy,
-  },
-  avatar: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: Colors.forestDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 40,
+    overflow: 'hidden',
   },
   avatarImage: {
     width: '100%',
     height: '100%',
-    borderRadius: Radii.pill,
+  },
+  avatarFallback: {
+    flex: 1,
+    borderRadius: 40,
+    backgroundColor: PALETTE.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   avatarInitials: {
     fontFamily: FontFamilies.serif,
-    fontSize: 27,
-    color: Colors.inkInverse,
+    fontSize: 28,
+    color: PALETTE.cream,
   },
-  fullName: {
+  heroInfoCol: {
+    flex: 1,
+    gap: 3,
+  },
+  heroName: {
     fontFamily: FontFamilies.serif,
     fontSize: 22,
-    lineHeight: 28,
-    color: Colors.inkPrimary,
-    marginTop: 2,
-    textAlign: 'center',
+    color: PALETTE.forest,
   },
-  heroMetaRow: {
+  heroHeadline: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: PALETTE.secondaryForest,
+  },
+  heroBadgeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  statusPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  expChip: {
-    backgroundColor: Colors.ivoryWarm,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: Radii.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
   },
-  expChipText: {
-    ...Typography.captionStrong,
-    color: Colors.inkSecondary,
+  statusPillText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 11,
   },
-  groupBlock: {
+  heroMeta: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.mutedText,
+    marginTop: 2,
+  },
+  statsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: PALETTE.warmCream,
+    borderRadius: Radii.lg,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+  },
+  statCell: {
+    flex: 1,
+    alignItems: 'center',
     gap: 2,
   },
-  approvalNotice: {
-    ...Typography.caption,
-    color: Colors.inkSecondary,
-    marginBottom: Spacing.xs,
+  statValue: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 18,
+    color: PALETTE.forest,
   },
-  row: {
+  statLabel: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 11,
+    color: PALETTE.sage,
+  },
+  statDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: PALETTE.border,
+  },
+  heroActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 54,
-    gap: Spacing.md,
-    paddingVertical: Spacing.xs,
+    gap: 8,
   },
-  rowIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.ivoryWarm,
+  heroPrimaryBtn: {
+    flex: 1.15,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: PALETTE.forest,
+    borderRadius: Radii.lg,
+  },
+  heroPrimaryBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13.5,
+    color: PALETTE.cream,
+  },
+  heroSecondaryBtn: {
+    flex: 1,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: PALETTE.warmCream,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  heroSecondaryBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: PALETTE.forest,
+  },
+  heroIconBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: Radii.lg,
+    backgroundColor: PALETTE.warmCream,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowTitle: {
-    flex: 1,
-    ...Typography.bodyStrong,
+  completionCard: {
+    backgroundColor: PALETTE.lightSage,
+    borderRadius: Radii.lg,
+    padding: 14,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#D2E2D6',
   },
-  rowValue: {
-    ...Typography.caption,
-    maxWidth: 110,
+  completionTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  chipWrap: {
+  completionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  completionHeading: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13.5,
+    color: PALETTE.forest,
+  },
+  completeLink: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: PALETTE.secondaryForest,
+    textDecorationLine: 'underline',
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: PALETTE.white,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: PALETTE.sage,
+    borderRadius: 4,
+  },
+  completionHint: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.secondaryForest,
+  },
+  card: {
+    backgroundColor: PALETTE.white,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    overflow: 'hidden',
+    ...Shadows.soft,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  cardIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: PALETTE.warmCream,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 17,
+    color: PALETTE.forest,
+  },
+  cardSubtitle: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 11.5,
+    color: PALETTE.mutedText,
+  },
+  cardInlineAction: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    backgroundColor: PALETTE.warmCream,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  cardInlineActionText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 11.5,
+    color: PALETTE.forest,
+  },
+  cardBody: {
+    paddingHorizontal: 14,
+    paddingBottom: 15,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.borderSubtle,
+    gap: 12,
+  },
+  detailGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    paddingBottom: Spacing.sm,
+    gap: 10,
   },
-  infoBox: {
-    backgroundColor: Colors.ivoryWarm,
+  detailCell: {
+    width: '100%',
+    gap: 2,
+    paddingVertical: 4,
+  },
+  detailCellHalf: {
+    width: '48%',
+  },
+  detailLabel: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 10,
+    letterSpacing: 0.7,
+    color: PALETTE.sage,
+  },
+  detailValue: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13.5,
+    color: PALETTE.secondaryForest,
+  },
+  detailValueMuted: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 13,
+    color: '#938C84',
+  },
+  chipBlock: {
+    gap: 6,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  chipPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    backgroundColor: PALETTE.warmCream,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+  },
+  chipPillSage: {
+    backgroundColor: PALETTE.lightSage,
+    borderColor: '#D2E2D6',
+  },
+  chipPillText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    color: PALETTE.forest,
+  },
+  bioQuoteBox: {
+    backgroundColor: PALETTE.warmCream,
+    borderRadius: Radii.md,
+    padding: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: PALETTE.blush,
+  },
+  bioQuoteText: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: PALETTE.forest,
+  },
+  pendingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: PALETTE.goldBg,
+    padding: 10,
+    borderRadius: Radii.md,
+  },
+  pendingBannerText: {
+    flex: 1,
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    color: '#8C5B08',
+  },
+  rateCell: {
+    width: '100%',
+    backgroundColor: PALETTE.warmCream,
+    borderRadius: Radii.md,
+    padding: 10,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+  },
+  rateValue: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 16,
+    color: PALETTE.forest,
+  },
+  docList: {
+    gap: 8,
+  },
+  docCard: {
+    borderRadius: Radii.md,
+    backgroundColor: PALETTE.cream,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+    overflow: 'hidden',
+  },
+  docRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  docTitle: {
+    flex: 1,
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13.5,
+    color: PALETTE.forest,
+  },
+  docStatusBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: Radii.pill,
+  },
+  docStatusText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 11,
+  },
+  docExpandedBody: {
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.borderSubtle,
+    backgroundColor: PALETTE.warmCream,
+    gap: 3,
+  },
+  docMetaLine: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.secondaryForest,
+  },
+  crListWrap: {
+    gap: 8,
+    marginTop: 4,
+  },
+  crCard: {
+    backgroundColor: PALETTE.warmCream,
+    borderRadius: Radii.md,
+    padding: 10,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+  },
+  crHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  crTitle: {
+    flex: 1,
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: PALETTE.forest,
+  },
+  crMeta: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.secondaryForest,
+  },
+  menuCard: {
+    backgroundColor: PALETTE.white,
     borderRadius: Radii.lg,
-    padding: Spacing.base,
-    gap: 8,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
   },
-  prefSwitchList: {
-    gap: Spacing.sm,
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH_TARGET + 6,
+    gap: 12,
+    paddingVertical: 8,
+  },
+  menuIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: PALETTE.warmCream,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuTitle: {
+    flex: 1,
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 14,
+    color: PALETTE.forest,
+  },
+  menuTrailing: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12,
+    color: PALETTE.mutedText,
+    maxWidth: 130,
+  },
+  sheetBodyText: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    color: PALETTE.secondaryForest,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: Colors.ivoryWarm,
+    backgroundColor: PALETTE.warmCream,
     borderRadius: Radii.md,
-    paddingHorizontal: Spacing.base,
-    minHeight: 52,
+    paddingHorizontal: 14,
+    minHeight: 50,
+  },
+  switchRowLabel: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 14,
+    color: PALETTE.forest,
+  },
+  issueErrorText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: PALETTE.terracotta,
   },
 });

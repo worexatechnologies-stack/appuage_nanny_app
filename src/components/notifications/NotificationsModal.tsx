@@ -34,6 +34,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     notifications,
     enquiries,
     markNotificationRead,
+    markAllNotificationsRead,
+    refreshWorkspace,
   } = usePartner();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -80,17 +82,25 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 300);
+    try {
+      await refreshWorkspace();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleMarkAllRead = () => {
     const nextRead: Record<string, boolean> = {};
+    const apiIds: string[] = [];
     mergedNotifications.forEach(n => {
       nextRead[n.id] = true;
       if (!n.id.startsWith('enq-notif-') && !n.isRead) {
-        markNotificationRead(n.id);
+        apiIds.push(n.id);
       }
     });
+    if (apiIds.length > 0) {
+      markAllNotificationsRead(apiIds);
+    }
     setLocallyReadIds(prev => ({ ...prev, ...nextRead }));
   };
 

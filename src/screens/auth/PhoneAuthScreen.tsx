@@ -30,7 +30,6 @@ import {
 import { NannyLoginScreen } from './NannyLoginScreen';
 import { NannySignUpScreen } from './NannySignUpScreen';
 import { OtpVerificationScreen } from './OtpVerificationScreen';
-import { WelcomeScreen } from '../onboarding/WelcomeScreen';
 import { OtpChallengeState, authStyles } from './authStyles';
 
 export const PhoneAuthScreen: React.FC = () => {
@@ -46,7 +45,12 @@ export const PhoneAuthScreen: React.FC = () => {
     null,
   );
   const [demoLoading, setDemoLoading] = useState(false);
-  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [googleSignupPrefill, setGoogleSignupPrefill] = useState<{
+    name?: string;
+    email?: string;
+    notice?: string;
+    googleSignupToken?: string;
+  } | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
@@ -129,10 +133,6 @@ export const PhoneAuthScreen: React.FC = () => {
       </View>
     ) : null;
 
-  if (!welcomeDismissed && !otpChallenge && authMode === 'LOGIN') {
-    return <WelcomeScreen onGetStarted={() => setWelcomeDismissed(true)} />;
-  }
-
   return (
     <SafeAreaView style={authStyles.root} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
@@ -160,21 +160,46 @@ export const PhoneAuthScreen: React.FC = () => {
               challenge={otpChallenge}
               onChallengeUpdated={setOtpChallenge}
               onBack={() => setOtpChallenge(null)}
+              onSwitchToLogin={() => {
+                setGoogleSignupPrefill(null);
+                setOtpChallenge(null);
+                setAuthMode('LOGIN');
+              }}
             />
           ) : authMode === 'SIGNUP' ? (
             <NannySignUpScreen
               countryCode={countryCode}
               onOpenCountryPicker={() => setCountryPickerOpen(true)}
               onOtpSent={setOtpChallenge}
-              onSwitchToLogin={() => setAuthMode('LOGIN')}
+              onSwitchToLogin={() => {
+                setGoogleSignupPrefill(null);
+                setOtpChallenge(null);
+                setAuthMode('LOGIN');
+              }}
               onInputFocus={handleInputFocus}
+              initialPrefill={googleSignupPrefill ?? undefined}
             />
           ) : (
             <NannyLoginScreen
               countryCode={countryCode}
               onOpenCountryPicker={() => setCountryPickerOpen(true)}
               onOtpSent={setOtpChallenge}
-              onSwitchToSignUp={() => setAuthMode('SIGNUP')}
+              onSwitchToSignUp={() => {
+                setGoogleSignupPrefill(null);
+                setOtpChallenge(null);
+                setAuthMode('SIGNUP');
+              }}
+              onGoogleNeedsRegistration={info => {
+                setGoogleSignupPrefill({
+                  name: info.name,
+                  email: info.email,
+                  googleSignupToken: info.googleSignupToken,
+                  notice:
+                    'No existing account found for this Google email. Please verify your mobile number to sign up.',
+                });
+                setOtpChallenge(null);
+                setAuthMode('SIGNUP');
+              }}
               onInputFocus={() => handleInputFocus(false)}
               demoSection={demoSection}
             />
@@ -191,11 +216,7 @@ export const PhoneAuthScreen: React.FC = () => {
         <View style={authStyles.sheetList}>
           {COUNTRY_CODES.map(item => {
             const active = item.code === countryCode;
-            if (!welcomeDismissed && !otpChallenge && authMode === 'LOGIN') {
-    return <WelcomeScreen onGetStarted={() => setWelcomeDismissed(true)} />;
-  }
-
-  return (
+            return (
               <TouchableOpacity
                 key={item.code}
                 style={[

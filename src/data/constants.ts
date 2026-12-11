@@ -168,8 +168,9 @@ export const IDENTITY_DOC_TYPES: {
   requiresBack: boolean;
   hint: string;
 }[] = [
-  { type: 'Aadhaar Card', requiresBack: true, hint: 'Front & back clear photo' },
-  { type: 'Voter ID', requiresBack: true, hint: 'Front & back sides' },
+  { type: 'Aadhaar Card', requiresBack: false, hint: 'Clear photo or PDF' },
+  { type: 'Voter ID', requiresBack: false, hint: 'Clear photo or PDF' },
+  { type: 'Other ID', requiresBack: false, hint: 'Any valid ID or test image/PDF' },
 ];
 
 export const ADDRESS_DOC_TYPES: {
@@ -177,7 +178,7 @@ export const ADDRESS_DOC_TYPES: {
   requiresBack: boolean;
   hint: string;
 }[] = [
-  { type: 'Aadhaar Card', requiresBack: true, hint: 'Address side must be readable' },
+  { type: 'Aadhaar Card', requiresBack: false, hint: 'Clear photo or PDF' },
   { type: 'Rental Agreement', requiresBack: false, hint: 'Signed address page' },
   { type: 'Utility Bill', requiresBack: false, hint: 'Recent 3 months bill' },
   { type: 'Driving Licence', requiresBack: true, hint: 'Front & back clear photo' },

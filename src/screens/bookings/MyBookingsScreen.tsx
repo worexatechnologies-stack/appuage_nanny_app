@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  FlatList,
   KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,9 +23,11 @@ import {
   MapPin,
   MessageCircle,
   Phone,
+  Search,
   Send,
   ShieldCheck,
   Star,
+  X,
 } from 'lucide-react-native';
 import {
   Colors,
@@ -38,7 +42,6 @@ import {
   AtelierButton,
   BottomSheetModal,
   EmptyStateView,
-  GentleEntrance,
   StatusBadge,
   TimelineStepList,
 } from '../../components/ui';
@@ -49,6 +52,8 @@ import { formatPaiseToINR } from '../../utils/formatting';
 interface MyBookingsScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
 }
+
+const BOOKING_PAGE_SIZE = 10;
 
 const BOOKING_TABS: { key: ManagedBookingStatus; label: string }[] = [
   { key: 'UPCOMING', label: 'Upcoming' },
@@ -130,6 +135,8 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
     isEligibleForEnquiries,
     managedBookings,
     enquiries,
+    isLoadingWorkspace,
+    refreshWorkspace,
     startBookingWork,
     completeBookingWork,
     sendBookingMessage,
@@ -140,6 +147,8 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
   } = usePartner();
 
   const [segment, setSegment] = useState<ManagedBookingStatus>('UPCOMING');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messageInput, setMessageInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
@@ -176,10 +185,39 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
     [enquiries, profile?.isOnline, isEligibleForEnquiries],
   );
 
+  useEffect(() => {
+    setPage(1);
+  }, [segment, searchQuery]);
+
+  const filteredBookings = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return managedBookings.filter(b => {
+      if (b.status !== segment) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        b.bookingReference.toLowerCase().includes(query) ||
+        b.customerFirstName.toLowerCase().includes(query) ||
+        b.serviceType.toLowerCase().includes(query) ||
+        b.serviceArea.toLowerCase().includes(query)
+      );
+    });
+  }, [managedBookings, segment, searchQuery]);
+
   const visibleBookings = useMemo(
-    () => managedBookings.filter(b => b.status === segment),
-    [managedBookings, segment],
+    () => filteredBookings.slice(0, page * BOOKING_PAGE_SIZE),
+    [filteredBookings, page],
   );
+  const hasMoreBookings = visibleBookings.length < filteredBookings.length;
+
+  const loadMoreBookings = useCallback(() => {
+    if (hasMoreBookings) {
+      setPage(prev => prev + 1);
+    }
+  }, [hasMoreBookings]);
 
   const selectedBooking: ManagedBooking | null = useMemo(
     () => managedBookings.find(b => b.id === selectedId) || null,
@@ -330,91 +368,152 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
         })}
       </View>
 
-      <ScrollView
+      <View style={styles.searchBarWrap}>
+        <Search size={16} color={Colors.inkMuted} />
+        <TextInput
+          style={styles.searchInput}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search booking ID, family name, or area..."
+          placeholderTextColor={Colors.inkSubtle}
+          returnKeyType="search"
+          testID="bookings-search-input"
+        />
+        {searchQuery.length > 0 ? (
+          <TouchableOpacity
+            onPress={() => setSearchQuery('')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search">
+            <X size={16} color={Colors.inkMuted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <FlatList
+        data={visibleBookings}
+        keyExtractor={item => item.id}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
-        {visibleBookings.length === 0 ? (
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onEndReached={loadMoreBookings}
+        onEndReachedThreshold={0.4}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoadingWorkspace}
+            onRefresh={refreshWorkspace}
+            tintColor={Colors.forestDeep}
+          />
+        }
+        ItemSeparatorComponent={() => <View style={{ height: Spacing.md }} />}
+        ListEmptyComponent={
           <EmptyStateView
             illustration={<Calendar size={38} color={Colors.sage} />}
             title={
-              segment === 'COMPLETED'
-                ? 'No completed bookings yet'
-                : `No ${segment.toLowerCase()} bookings`
+              searchQuery.trim()
+                ? 'No matching bookings'
+                : segment === 'COMPLETED'
+                  ? 'No completed bookings yet'
+                  : `No ${segment.toLowerCase()} bookings`
             }
             description={
-              segment === 'UPCOMING'
-                ? 'Accept a customer request from Home or Requests to see your confirmed bookings here.'
-                : segment === 'COMPLETED'
-                  ? 'When you finish a care session, your summary, earnings, and family review appear here.'
-                  : 'Bookings in this stage will appear here automatically.'
+              searchQuery.trim()
+                ? 'Try clearing or refining your search filter.'
+                : segment === 'UPCOMING'
+                  ? 'Accept a customer request from Home or Requests to see your confirmed bookings here.'
+                  : segment === 'COMPLETED'
+                    ? 'When you finish a care session, your summary, earnings, and family review appear here.'
+                    : 'Bookings in this stage will appear here automatically.'
             }
-            actionLabel={segment === 'UPCOMING' ? 'View Requests' : undefined}
+            actionLabel={
+              searchQuery.trim()
+                ? 'Clear Search'
+                : segment === 'UPCOMING'
+                  ? 'View Requests'
+                  : undefined
+            }
             onAction={
-              segment === 'UPCOMING'
-                ? () => onNavigateTab('Requests')
-                : undefined
+              searchQuery.trim()
+                ? () => setSearchQuery('')
+                : segment === 'UPCOMING'
+                  ? () => onNavigateTab('Requests')
+                  : undefined
             }
           />
-        ) : (
-          <GentleEntrance style={styles.stack}>
-            {visibleBookings.map(booking => (
-              <TouchableOpacity
-                key={booking.id}
-                style={styles.card}
-                onPress={() => setSelectedId(booking.id)}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                testID={`booking-card-${booking.bookingReference}`}>
-                <View style={styles.cardTop}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={Typography.label}>
-                      {booking.bookingReference} · {booking.customerFirstName}
-                    </Text>
-                    <Text style={Typography.cardTitle}>
-                      {booking.serviceType}
-                    </Text>
-                  </View>
-                  {renderStatusBadge(booking.status)}
-                </View>
+        }
+        ListFooterComponent={
+          filteredBookings.length > 0 ? (
+            <View style={styles.paginationFooter}>
+              <Text style={styles.paginationLabel}>
+                Showing {visibleBookings.length} of {filteredBookings.length} bookings
+              </Text>
+              {hasMoreBookings ? (
+                <TouchableOpacity
+                  onPress={loadMoreBookings}
+                  style={styles.loadMorePill}
+                  accessibilityRole="button">
+                  <Text style={styles.loadMoreText}>Load more</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item: booking }) => (
+          <TouchableOpacity
+            style={styles.card}
+            onPress={() => setSelectedId(booking.id)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            testID={`booking-card-${booking.bookingReference}`}>
+            <View style={styles.cardTop}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={Typography.label}>
+                  {booking.bookingReference} · {booking.customerFirstName}
+                </Text>
+                <Text style={Typography.cardTitle}>{booking.serviceType}</Text>
+              </View>
+              {renderStatusBadge(booking.status)}
+            </View>
 
-                <View style={styles.metaRow}>
-                  <Clock size={14} color={Colors.inkMuted} />
-                  <Text style={[Typography.caption, { flex: 1 }]}>
-                    {booking.dateLabel} · {booking.timeLabel} ({booking.durationLabel})
-                  </Text>
-                </View>
-                <View style={styles.metaRow}>
-                  <MapPin size={14} color={Colors.inkMuted} />
-                  <Text style={[Typography.caption, { flex: 1 }]}>
-                    {booking.serviceArea}
-                  </Text>
-                </View>
+            <View style={styles.metaRow}>
+              <Clock size={14} color={Colors.inkMuted} />
+              <Text style={[Typography.caption, { flex: 1 }]}>
+                {booking.dateLabel} · {booking.timeLabel} ({booking.durationLabel})
+              </Text>
+            </View>
+            <View style={styles.metaRow}>
+              <MapPin size={14} color={Colors.inkMuted} />
+              <Text style={[Typography.caption, { flex: 1 }]}>
+                {booking.serviceArea}
+              </Text>
+            </View>
 
-                {booking.status === 'COMPLETED' &&
-                typeof booking.finalEarningsPaise === 'number' ? (
-                  <View style={styles.completedStrip}>
+            {booking.status === 'COMPLETED' &&
+            typeof booking.finalEarningsPaise === 'number' ? (
+              <View style={styles.completedStrip}>
+                <Text style={Typography.captionStrong}>
+                  Your earnings: {formatPaiseToINR(booking.finalEarningsPaise)}
+                </Text>
+                {booking.review ? (
+                  <View style={styles.ratingInline}>
+                    <Star
+                      size={13}
+                      color={Colors.champagneGold}
+                      fill={Colors.champagneGold}
+                    />
                     <Text style={Typography.captionStrong}>
-                      Your earnings: {formatPaiseToINR(booking.finalEarningsPaise)}
+                      {booking.review.rating}.0
                     </Text>
-                    {booking.review ? (
-                      <View style={styles.ratingInline}>
-                        <Star
-                          size={13}
-                          color={Colors.champagneGold}
-                          fill={Colors.champagneGold}
-                        />
-                        <Text style={Typography.captionStrong}>
-                          {booking.review.rating}.0
-                        </Text>
-                      </View>
-                    ) : null}
                   </View>
                 ) : null}
-              </TouchableOpacity>
-            ))}
-          </GentleEntrance>
+              </View>
+            ) : null}
+          </TouchableOpacity>
         )}
-      </ScrollView>
+      />
 
       {/* BOOKING DETAIL MODAL */}
       <Modal
@@ -1193,5 +1292,46 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.sans,
     fontSize: 14,
     color: Colors.inkPrimary,
+  },
+  searchBarWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: Spacing.base,
+    marginBottom: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    minHeight: 42,
+  },
+  searchInput: {
+    flex: 1,
+    fontFamily: FontFamilies.sans,
+    fontSize: 13.5,
+    color: Colors.inkPrimary,
+    paddingVertical: 6,
+  },
+  paginationFooter: {
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingVertical: Spacing.md,
+  },
+  paginationLabel: {
+    ...Typography.caption,
+    color: Colors.inkMuted,
+  },
+  loadMorePill: {
+    backgroundColor: Colors.ivoryWarm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 7,
+  },
+  loadMoreText: {
+    ...Typography.captionStrong,
+    color: Colors.forestDeep,
   },
 });

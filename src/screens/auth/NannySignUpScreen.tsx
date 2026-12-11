@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Text,
   TextInput,
@@ -7,25 +7,26 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {
-  ArrowRight,
   ChevronDown,
+  Eye,
+  EyeOff,
   Lock,
+  Mail,
+  Phone,
   ShieldCheck,
+  User,
 } from 'lucide-react-native';
-import {
-  GoogleSignin,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
 import { Colors } from '../../theme';
 import { AtelierButton, GentleEntrance } from '../../components/ui';
 import { BrandCrestSvg } from '../../components/illustrations/CareIllustrations';
 import { usePartner } from '../../context/PartnerContext';
-import { GOOGLE_OAUTH_WEB_CLIENT_ID } from '../../services/api/config';
+import { PartnerApiError } from '../../services/api/errors';
 import {
   OtpChallengeState,
   authStyles,
   buildApiPhone,
   formatDisplayPhone,
+  validateEmailFormat,
   validatePhoneInput,
 } from './authStyles';
 
@@ -35,6 +36,13 @@ interface NannySignUpScreenProps {
   onOtpSent: (challenge: OtpChallengeState) => void;
   onSwitchToLogin: () => void;
   onInputFocus?: (scrollToEnd?: boolean) => void;
+  demoSection?: React.ReactNode;
+  initialPrefill?: {
+    name?: string;
+    email?: string;
+    notice?: string;
+    googleSignupToken?: string;
+  };
 }
 
 export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
@@ -43,108 +51,58 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
   onOtpSent,
   onSwitchToLogin,
   onInputFocus,
+  demoSection,
+  initialPrefill,
 }) => {
-  const { requestOtp, loginWithGoogle } = usePartner();
+  const { requestOtp } = usePartner();
   const { width, height } = useWindowDimensions();
   const isCompact = width < 360 || height < 700;
-  const stackLocationRow = width < 380;
 
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(initialPrefill?.name || '');
   const [phoneDigits, setPhoneDigits] = useState('');
-  const [city, setCity] = useState('');
-  const [locality, setLocality] = useState('');
-  const [focusedField, setFocusedField] = useState<
-    'name' | 'phone' | 'city' | 'locality' | null
-  >(null);
+  const [email, setEmail] = useState(initialPrefill?.email || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
-
-  useEffect(() => {
-    GoogleSignin.configure({
-      webClientId: GOOGLE_OAUTH_WEB_CLIENT_ID,
-      offlineAccess: false,
-    });
-  }, []);
-
-  const handleGoogleSignUp = async () => {
-    if (googleLoading || loading) {
-      return;
-    }
-    setErrorText(null);
-    setGoogleLoading(true);
-    try {
-      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-      const response = await GoogleSignin.signIn();
-      const idToken = response.data?.idToken;
-      if (!idToken) {
-        setErrorText('Google Sign-Up did not return an ID token.');
-        return;
-      }
-      await loginWithGoogle(idToken);
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? (err as { code?: string }).code
-          : undefined;
-      if (
-        code === statusCodes.SIGN_IN_CANCELLED ||
-        code === statusCodes.IN_PROGRESS
-      ) {
-        return;
-      }
-      if (code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-        setErrorText('Google Play Services is not available on this device.');
-        return;
-      }
-      setErrorText(
-        err instanceof Error
-          ? err.message
-          : 'Unable to sign up with Google right now.',
-      );
-    } finally {
-      setGoogleLoading(false);
-    }
-  };
-
-  const phoneRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
-  const cityRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
-  const localityRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const [conflictAccountExists, setConflictAccountExists] = useState(false);
+  const hasGoogleSignupToken = Boolean(initialPrefill?.googleSignupToken);
 
   const cleanPhone = phoneDigits.replace(/\D/g, '').slice(0, 10);
 
-  const handleContinueAndSendOtp = async () => {
+  const handleContinue = async () => {
     if (loading) {
       return;
     }
     setErrorText(null);
+    setConflictAccountExists(false);
 
-    const trimmedName = fullName.trim();
-    const trimmedCity = city.trim();
-    const trimmedLocality = locality.trim();
-
-    if (trimmedName.length < 2) {
+    if (!fullName.trim()) {
       setErrorText('Please enter your full name.');
       return;
     }
+
     const phoneErr = validatePhoneInput(countryCode, cleanPhone);
     if (phoneErr) {
       setErrorText(phoneErr);
       return;
     }
-    if (trimmedCity.length < 2) {
-      setErrorText('Please enter your city (e.g. Bengaluru).');
+
+    const emailErr = validateEmailFormat(email);
+    if (emailErr) {
+      setErrorText(emailErr);
       return;
     }
-    if (trimmedLocality.length < 2) {
-      setErrorText('Please enter your area or locality (e.g. Indiranagar).');
+
+    if (!hasGoogleSignupToken && password.length < 6) {
+      setErrorText('Please create a password (minimum 6 characters).');
       return;
     }
 
     const apiPhone = buildApiPhone(countryCode, cleanPhone);
     setLoading(true);
     try {
-      const res = await requestOtp(apiPhone);
+      const res = await requestOtp(apiPhone, 'register');
       const demoOtp = res.demoOtp ?? res.demoHint;
       onOtpSent({
         mode: 'signup',
@@ -152,15 +110,19 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
         countryCode,
         phoneDigits: cleanPhone,
         formattedPhone: formatDisplayPhone(countryCode, cleanPhone),
-        name: trimmedName,
-        city: trimmedCity,
-        locality: trimmedLocality,
         challengeId: res.challengeId,
         expiresInSeconds: res.expiresInSeconds,
         demoMode: res.demoMode ?? Boolean(demoOtp),
         demoOtp,
+        name: fullName.trim(),
+        email: email.trim(),
+        password: hasGoogleSignupToken ? undefined : password,
+        googleSignupToken: initialPrefill?.googleSignupToken,
       });
     } catch (err) {
+      if (err instanceof PartnerApiError && err.code === 'CONFLICT') {
+        setConflictAccountExists(true);
+      }
       setErrorText(
         err instanceof Error ? err.message : 'Unable to send OTP right now.',
       );
@@ -187,10 +149,10 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
             authStyles.heroTitle,
             isCompact && authStyles.heroTitleCompact,
           ]}>
-          Join Appuge as a Nanny
+          Create Your Account
         </Text>
         <Text style={authStyles.heroSubtitle}>
-          Create your partner account with your preferred registration method.
+          Register using your mobile number and email address.
         </Text>
       </GentleEntrance>
 
@@ -199,238 +161,186 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
           authStyles.authCard,
           isCompact && authStyles.authCardCompact,
         ]}>
-        <TouchableOpacity
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            backgroundColor: '#FFFFFF',
-            borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 14,
-            paddingVertical: 13,
-            paddingHorizontal: 16,
-            opacity: googleLoading ? 0.6 : 1,
-          }}
-          onPress={handleGoogleSignUp}
-          disabled={googleLoading || loading}
-          accessibilityRole="button"
-          testID="google-signup-btn">
-          <Text
+        {initialPrefill?.notice ? (
+          <View
             style={{
-              fontSize: 16,
-              fontWeight: '700',
-              color: '#4285F4',
+              backgroundColor: '#FDF6E7',
+              borderRadius: 10,
+              padding: 10,
+              borderWidth: 1,
+              borderColor: '#EBD39D',
             }}>
-            G
-          </Text>
-          <Text
-            style={{
-              fontSize: 15,
-              fontWeight: '600',
-              color: Colors.midnightNavy,
-            }}>
-            {googleLoading ? 'Connecting with Google...' : 'Continue with Google'}
-          </Text>
-        </TouchableOpacity>
-
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            marginVertical: 4,
-          }}>
-          <View style={{ flex: 1, height: 1, backgroundColor: Colors.border }} />
-          <Text style={{ fontSize: 12, fontWeight: '600', color: Colors.inkMuted }}>
-            OR
-          </Text>
-          <View style={{ flex: 1, height: 1, backgroundColor: Colors.border }} />
-        </View>
+            <Text style={{ fontSize: 12.5, color: '#7D5411' }}>
+              {initialPrefill.notice}
+            </Text>
+          </View>
+        ) : null}
         <View style={authStyles.fieldGroup}>
           <Text style={authStyles.fieldLabel}>FULL NAME *</Text>
-          <TextInput
-            style={[
-              authStyles.textInputBox,
-              focusedField === 'name' && authStyles.inputFocused,
-            ]}
-            value={fullName}
-            onFocus={() => {
-              setFocusedField('name');
-              onInputFocus?.(false);
-            }}
-            onBlur={() => setFocusedField(null)}
-            onChangeText={text => {
-              setErrorText(null);
-              setFullName(text);
-            }}
-            placeholder="Full legal name"
-            placeholderTextColor={Colors.inkSubtle}
-            keyboardAppearance="light"
-            autoCapitalize="words"
-            returnKeyType="next"
-            onSubmitEditing={() => phoneRef.current?.focus()}
-            accessibilityLabel="Full Name"
-            testID="signup-name-input"
-          />
+          <View style={authStyles.phoneInputRow}>
+            <View style={{ paddingLeft: 12 }}>
+              <User size={16} color={Colors.inkMuted} />
+            </View>
+            <TextInput
+              style={authStyles.phoneInput}
+              value={fullName}
+              onFocus={() => onInputFocus?.(false)}
+              onChangeText={t => {
+                setErrorText(null);
+                setFullName(t);
+              }}
+              placeholder="Full legal name"
+              placeholderTextColor={Colors.inkSubtle}
+              autoCapitalize="words"
+            />
+          </View>
         </View>
 
         <View style={authStyles.fieldGroup}>
           <Text style={authStyles.fieldLabel}>MOBILE NUMBER *</Text>
-          <View
-            style={[
-              authStyles.phoneInputRow,
-              focusedField === 'phone' && authStyles.inputFocused,
-            ]}>
+          <View style={authStyles.phoneInputRow}>
             <TouchableOpacity
               style={authStyles.countryPrefix}
               onPress={onOpenCountryPicker}
-              accessibilityRole="button"
-              accessibilityLabel={`Country code ${countryCode}`}>
+              accessibilityRole="button">
               <Text style={authStyles.countryText}>{countryCode}</Text>
               <ChevronDown size={14} color={Colors.forestDeep} />
             </TouchableOpacity>
-
+            <View style={{ paddingLeft: 8 }}>
+              <Phone size={15} color={Colors.inkMuted} />
+            </View>
             <TextInput
-              ref={phoneRef}
               style={authStyles.phoneInput}
               value={cleanPhone}
-              onFocus={() => {
-                setFocusedField('phone');
-                onInputFocus?.(false);
-              }}
-              onBlur={() => setFocusedField(null)}
-              onChangeText={text => {
+              onFocus={() => onInputFocus?.(false)}
+              onChangeText={t => {
                 setErrorText(null);
-                setPhoneDigits(text.replace(/\D/g, '').slice(0, 10));
+                setPhoneDigits(t);
               }}
-              placeholder="Mobile number"
+              placeholder="10-digit mobile number"
               placeholderTextColor={Colors.inkSubtle}
               keyboardType="phone-pad"
-              keyboardAppearance="light"
-              returnKeyType="next"
-              onSubmitEditing={() => cityRef.current?.focus()}
               maxLength={10}
-              accessibilityLabel="Mobile number"
-              testID="signup-phone-input"
             />
           </View>
         </View>
 
-        <View
-          style={
-            stackLocationRow ? authStyles.rowStacked : authStyles.rowTwoCol
-          }>
-          <View
-            style={[
-              authStyles.fieldGroup,
-              !stackLocationRow && authStyles.halfCol,
-            ]}>
-            <Text style={authStyles.fieldLabel}>CITY *</Text>
+        <View style={authStyles.fieldGroup}>
+          <Text style={authStyles.fieldLabel}>EMAIL ADDRESS *</Text>
+          <View style={authStyles.phoneInputRow}>
+            <View style={{ paddingLeft: 12 }}>
+              <Mail size={16} color={Colors.inkMuted} />
+            </View>
             <TextInput
-              ref={cityRef}
-              style={[
-                authStyles.textInputBox,
-                focusedField === 'city' && authStyles.inputFocused,
-              ]}
-              value={city}
-              onFocus={() => {
-                setFocusedField('city');
-                onInputFocus?.(true);
-              }}
-              onBlur={() => setFocusedField(null)}
-              onChangeText={text => {
+              style={authStyles.phoneInput}
+              value={email}
+              onFocus={() => onInputFocus?.(!hasGoogleSignupToken ? false : true)}
+              onChangeText={t => {
                 setErrorText(null);
-                setCity(text);
+                setEmail(t);
               }}
-              placeholder="Bengaluru"
+              placeholder="you@example.com"
               placeholderTextColor={Colors.inkSubtle}
-              keyboardAppearance="light"
-              autoCapitalize="words"
-              returnKeyType="next"
-              onSubmitEditing={() => localityRef.current?.focus()}
-              accessibilityLabel="City"
-              testID="signup-city-input"
-            />
-          </View>
-
-          <View
-            style={[
-              authStyles.fieldGroup,
-              !stackLocationRow && authStyles.halfCol,
-            ]}>
-            <Text style={authStyles.fieldLabel}>AREA / LOCALITY *</Text>
-            <TextInput
-              ref={localityRef}
-              style={[
-                authStyles.textInputBox,
-                focusedField === 'locality' && authStyles.inputFocused,
-              ]}
-              value={locality}
-              onFocus={() => {
-                setFocusedField('locality');
-                onInputFocus?.(true);
-              }}
-              onBlur={() => setFocusedField(null)}
-              onChangeText={text => {
-                setErrorText(null);
-                setLocality(text);
-              }}
-              placeholder="Indiranagar"
-              placeholderTextColor={Colors.inkSubtle}
-              keyboardAppearance="light"
-              autoCapitalize="words"
-              returnKeyType="done"
-              onSubmitEditing={handleContinueAndSendOtp}
-              accessibilityLabel="Area or Locality"
-              testID="signup-locality-input"
+              keyboardType="email-address"
+              autoCapitalize="none"
             />
           </View>
         </View>
+
+        {!hasGoogleSignupToken ? (
+          <View style={authStyles.fieldGroup}>
+            <Text style={authStyles.fieldLabel}>CREATE PASSWORD *</Text>
+            <View style={authStyles.phoneInputRow}>
+              <View style={{ paddingLeft: 12 }}>
+                <Lock size={16} color={Colors.inkMuted} />
+              </View>
+              <TextInput
+                style={authStyles.phoneInput}
+                value={password}
+                onFocus={() => onInputFocus?.(true)}
+                onChangeText={t => {
+                  setErrorText(null);
+                  setPassword(t);
+                }}
+                placeholder="Minimum 6 characters"
+                placeholderTextColor={Colors.inkSubtle}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                testID="signup-password-input"
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword(p => !p)}
+                style={{ paddingHorizontal: 12, justifyContent: 'center' }}
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
+                {showPassword ? (
+                  <EyeOff size={17} color={Colors.inkMuted} />
+                ) : (
+                  <Eye size={17} color={Colors.inkMuted} />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
 
         {errorText ? (
           <View style={authStyles.errorBanner}>
-            <Text style={authStyles.errorText} accessibilityRole="alert">
-              {errorText}
-            </Text>
+            <Text style={authStyles.errorText}>{errorText}</Text>
+            {conflictAccountExists ? (
+              <TouchableOpacity
+                onPress={onSwitchToLogin}
+                style={{ marginTop: 8 }}
+                accessibilityRole="button"
+                testID="signup-conflict-login-btn">
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: '600',
+                    color: Colors.forestDeep,
+                  }}>
+                  Sign In to Existing Account
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
 
         <AtelierButton
-          label="Continue & Send OTP"
-          onPress={handleContinueAndSendOtp}
+          label={loading ? 'Sending OTP...' : 'Continue'}
+          onPress={handleContinue}
           loading={loading}
-          rightIcon={<ArrowRight size={17} color={Colors.inkInverse} />}
-          testID="signup-send-otp-btn"
+          disabled={loading}
+          testID="signup-continue-btn"
         />
 
-        <View style={authStyles.assuranceRow}>
-          <Lock size={13} color={Colors.inkMuted} />
-          <Text style={authStyles.assuranceText}>
-            Free to apply · Next step: 7-step profile & KYC screening
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 4,
+          }}>
+          <Text style={{ fontSize: 13, color: Colors.inkMuted }}>
+            Already registered?
           </Text>
+          <TouchableOpacity
+            onPress={onSwitchToLogin}
+            accessibilityRole="button"
+            testID="switch-to-login-btn">
+            <Text
+              style={{
+                fontSize: 13,
+                fontWeight: '600',
+                color: Colors.forestDeep,
+              }}>
+              Log In
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
 
-      <View style={authStyles.secondarySection}>
-        <View style={authStyles.dividerRow}>
-          <View style={authStyles.dividerLine} />
-          <Text style={authStyles.dividerLabel}>HAVE AN ACCOUNT?</Text>
-          <View style={authStyles.dividerLine} />
-        </View>
-
-        <TouchableOpacity
-          onPress={onSwitchToLogin}
-          style={authStyles.bottomLinkBtn}
-          accessibilityRole="button"
-          testID="switch-to-login-btn">
-          <Text style={authStyles.bottomLinkPrompt}>
-            Already registered?{' '}
-            <Text style={authStyles.bottomLinkHighlight}>Log In</Text>
-          </Text>
-        </TouchableOpacity>
-      </View>
+      {demoSection}
     </>
   );
 };

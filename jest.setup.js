@@ -53,6 +53,48 @@ jest.mock('react-native-haptic-feedback', () => ({
   },
 }));
 
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: {
+    configure: jest.fn(),
+    hasPlayServices: jest.fn(async () => true),
+    signOut: jest.fn(async () => null),
+    signIn: jest.fn(async () => ({ data: { idToken: null } })),
+  },
+  statusCodes: {
+    SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED',
+    IN_PROGRESS: 'IN_PROGRESS',
+    PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE',
+  },
+}));
+
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(async () => ({ didCancel: true })),
+  launchCamera: jest.fn(async () => ({ didCancel: true })),
+}));
+
+jest.mock('@react-native-documents/picker', () => ({
+  pick: jest.fn(async () => []),
+  keepLocalCopy: jest.fn(async ({ files }) =>
+    files.map(f => ({ status: 'success', sourceUri: f.uri, localUri: f.uri })),
+  ),
+  types: { allFiles: '*/*', images: 'image/*', pdf: 'application/pdf' },
+}));
+
+jest.mock('react-native-video', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return React.forwardRef((props, ref) =>
+    React.createElement(View, { ...props, ref }),
+  );
+});
+
+jest.mock('@react-native-firebase/messaging', () => ({
+  getMessaging: jest.fn(() => ({})),
+  requestPermission: jest.fn(async () => 1),
+  getToken: jest.fn(async () => 'mock-fcm-token'),
+  onMessage: jest.fn(() => jest.fn()),
+}));
+
 jest.mock('lucide-react-native', () => {
   const React = require('react');
   const { View } = require('react-native');

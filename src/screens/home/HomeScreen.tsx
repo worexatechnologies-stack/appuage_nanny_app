@@ -53,6 +53,7 @@ import {
 } from '../../components/ui';
 import { LiveLocationCard } from '../../components/session/LiveLocationCard';
 import { MainTabRoute, usePartner } from '../../context/PartnerContext';
+import { resolveAuthorizedImageSource } from '../../services/api/kycUploadService';
 import {
   countVerificationItemsReady,
   formatApproximateZone,
@@ -178,12 +179,19 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     openSubscriptionModal,
     openAvailabilityModal,
     openReviewsModal,
+    needsPostApprovalRelogin,
+    signOut,
     payments,
   } = usePartner();
 
   const [detailRequest, setDetailRequest] = useState<CustomerEnquiry | null>(
     null,
   );
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [profile?.photoUri, profile?.updatedAt]);
 
   const unreadCount = notifications.filter(n => !n.isRead).length;
   const newRequests = enquiries.filter(e => e.status === 'NEW');
@@ -350,10 +358,21 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
             onPress={() => onNavigateTab('Profile')}
             accessibilityRole="button"
             accessibilityLabel="Open profile">
-            {profile?.photoUri ? (
+            {resolveAuthorizedImageSource(
+              profile?.photoUri,
+              session?.accessToken,
+              profile?.updatedAt || profile?.submittedAt,
+            ) && !avatarError ? (
               <Image
-                source={{ uri: profile.photoUri }}
+                source={
+                  resolveAuthorizedImageSource(
+                    profile?.photoUri,
+                    session?.accessToken,
+                    profile?.updatedAt || profile?.submittedAt,
+                  )!
+                }
                 style={styles.avatarImage}
+                onError={() => setAvatarError(true)}
               />
             ) : (
               <View style={styles.avatarCircle}>
@@ -410,6 +429,31 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
         </View>
 
         <GentleEntrance style={styles.mainStack}>
+          {needsPostApprovalRelogin ? (
+            <TouchableOpacity
+              style={{
+                backgroundColor: Colors.sagePale,
+                borderRadius: Radii.lg,
+                padding: Spacing.md,
+                borderWidth: 1,
+                borderColor: Colors.forestDeep,
+                marginBottom: Spacing.sm,
+                gap: 4,
+              }}
+              onPress={() => {
+                void signOut();
+              }}
+              accessibilityRole="button"
+              testID="home-relogin-approved-banner">
+              <Text style={Typography.bodyStrong}>
+                Profile Approved — Sign In to Activate Full Access
+              </Text>
+              <Text style={Typography.caption}>
+                Tap here to sign in again with your approved account so pricing and booking features unlock.
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
           {/* B. AVAILABILITY CONTROL */}
           <View style={styles.availabilityWrap}>
             <AnimatedOnlineToggle
@@ -515,17 +559,25 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                 }
               />
               <Text style={styles.navyHeroTitle}>
-                {profile?.verification.statusHeadline}
+                {homeState === 'ADDITIONAL_INFO_REQUIRED'
+                  ? profile?.verification.statusHeadline
+                  : 'DOCUMENTS SUBMITTED · PENDING ADMIN APPROVAL'}
               </Text>
               <Text style={styles.navyHeroSub}>
-                {verifReady.readyCount} of {verifReady.total} items submitted. Appuge Trust & Safety is reviewing your profile.
+                {homeState === 'ADDITIONAL_INFO_REQUIRED'
+                  ? profile?.verification.actionRequiredReason ||
+                    'Please review and re-upload the requested verification items.'
+                  : 'Your documents have been submitted successfully. Our admin team is reviewing your profile. You will be notified once verification is complete.'}
               </Text>
-              <AtelierButton
-                label="Open Verification Centre"
-                onPress={openVerificationCentre}
-                variant="secondary"
-                testID="home-open-verification-btn"
-              />
+              {homeState === 'ADDITIONAL_INFO_REQUIRED' ||
+              verifReady.readyCount < verifReady.total ? (
+                <AtelierButton
+                  label="Open Verification Centre"
+                  onPress={openVerificationCentre}
+                  variant="secondary"
+                  testID="home-open-verification-btn"
+                />
+              ) : null}
             </View>
           )}
 

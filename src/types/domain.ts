@@ -107,7 +107,7 @@ export type ScreeningChecklistStatus =
   | 'VERIFIED'
   | 'NOT_APPLICABLE';
 
-export type IdentityDocType = 'Aadhaar Card' | 'Voter ID';
+export type IdentityDocType = 'Aadhaar Card' | 'Voter ID' | 'Other ID';
 export type VerificationDocumentType =
   | 'PROFILE_PHOTO'
   | 'VERIFICATION_PHOTO'
@@ -192,6 +192,7 @@ export interface PartnerVerificationDetails {
     | 'references'
     | 'consent'
     | 'fitness'
+    | 'police'
     | 'verificationPhoto';
   actionRequiredReason?: string;
   verificationPhoto?: VerificationPhotoRecord;
@@ -278,13 +279,179 @@ export interface PartnerProfile {
   isOnline: boolean;
   workingHours: WorkingHoursConfig;
   expectedRates: ExpectedRatesConfig;
+  workArrangements?: Array<
+    'part_time_hourly' | 'full_time_day' | 'night_overnight' | 'live_in'
+  >;
+  hourlyRate?: string | number | null;
+  eightHourRate?: string | number | null;
+  twelveHourRate?: string | number | null;
+  dayShiftMonthlySalary?: string | number | null;
+  nightShiftRate?: string | number | null;
+  nightShiftMonthlySalary?: string | number | null;
+  liveInMonthlySalary?: string | number | null;
+  arrangementSchedules?: {
+    partTimeHourly?: {
+      days?: string[];
+      startTime?: string;
+      endTime?: string;
+      hoursPerDay?: number;
+    };
+    fullTimeDay?: {
+      days?: string[];
+      startTime?: string;
+      endTime?: string;
+      shiftDurations?: number[];
+    };
+    nightOvernight?: {
+      days?: string[];
+      startTime?: string;
+      endTime?: string;
+      monthlyAvailable?: boolean;
+    };
+    liveIn?: {
+      weeklyOffDays?: string[];
+      activeHoursPerDay?: number;
+      accommodationProvided?: boolean;
+      mealsProvided?: boolean;
+      restPeriods?: string;
+      duties?: string;
+    };
+  };
+  dailyRate?: string | number | null;
+  weeklyRate?: string | number | null;
+  expectedMonthlySalary?: string | number | null;
+  salaryType?: 'Monthly' | 'Daily' | 'Hourly';
+  minimumExpectedSalary?: number;
+  salaryNegotiable?: boolean;
+  salaryUpdatedAt?: string;
+  pendingPhotoUri?: string;
+  photoApprovalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  photoRejectionReason?: string;
+  salaryHistory?: Array<{
+    previousSalary: number;
+    updatedSalary: number;
+    salaryType: string;
+    changedAt: string;
+  }>;
   verification: PartnerVerificationDetails;
   subscription: SubscriptionOverview;
   emergencyContact?: {
     name: string;
     phone: string;
+    relationship?: string;
   };
   additionalServices?: AdditionalServicesProfile;
+  // Extended Account & Application Backend Contract (Part 6)
+  account?: PartnerAccountInfo;
+  applicationId?: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+  phoneVerified?: boolean;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  age?: number | null;
+  address?: string | null;
+  locality?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  preferredLanguage?: string | null;
+  previousExperience?: string | null;
+  preferredWorkType?: string | null;
+  careTypes?: string[];
+  ageGroups?: string[];
+  qualifications?: string[];
+  serviceRadiusKm?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  availabilitySchedule?: {
+    days?: string[];
+    timings?: string | string[];
+    summary?: string;
+  };
+  isAvailableForBooking?: boolean;
+  informationAccuracyAccepted?: boolean;
+  profilePhotoMeta?: ProfilePhotoMeta | null;
+  kycDocuments?: {
+    profilePhoto?: KycDocumentRecord | null;
+    policeVerification?: KycDocumentRecord | null;
+    medicalFitness?: KycDocumentRecord | null;
+    identityProof?: KycDocumentRecord | null;
+    addressProof?: KycDocumentRecord | null;
+    experienceCertificate?: KycDocumentRecord | null;
+  };
+  policeConsentAccepted?: boolean;
+  referenceContacts?: Array<{
+    name?: string;
+    relation?: string;
+    phone?: string;
+    role?: string;
+    city?: string;
+  }>;
+  screeningSummary?: Record<string, unknown> | null;
+  applicationStatus?: string;
+  accountActive?: boolean;
+  adminNote?: string | null;
+  submittedAt?: string | null;
+  verifiedAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  profileChangeRequests?: ProfileChangeRequestItem[];
+}
+
+export interface PartnerAccountInfo {
+  id: string;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  isActive: boolean;
+  isVerified: boolean;
+  dateJoined?: string | null;
+  lastLogin?: string | null;
+}
+
+export interface ProfilePhotoMeta {
+  documentId?: string;
+  name?: string;
+  mimeType?: string;
+  dataUrl?: string;
+  uploadedAt?: string;
+  reviewStatus?: string;
+  reviewNote?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+}
+
+export interface KycDocumentRecord {
+  documentId?: string;
+  id?: string;
+  docType?: string;
+  name?: string;
+  fileName?: string;
+  mimeType?: string;
+  dataUrl?: string;
+  fileUrl?: string;
+  url?: string;
+  uploadedAt?: string;
+  reviewStatus?: string;
+  reviewNote?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+}
+
+export interface ProfileChangeRequestItem {
+  id: string;
+  fieldKey: string;
+  fieldLabel: string;
+  previousValue: string;
+  requestedValue: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejectionReason?: string;
+  submittedAt: string;
+  requestedPayload?: Record<string, unknown>;
 }
 
 export type EnquiryStatus = 'NEW' | 'INTERESTED' | 'RESPONDED' | 'CLOSED';
@@ -478,6 +645,9 @@ export interface PartnerNotification {
   body: string;
   category: NotificationCategory;
   relatedEnquiryId?: string;
+  affectedDocType?: string;
+  docType?: string;
+  documentType?: string;
   targetScreen:
     | 'HOME'
     | 'ENQUIRIES'
@@ -537,8 +707,26 @@ export interface PartnerSession {
   mode: 'LIVE' | 'DEMO';
   expiresAt: string;
   isNewUser?: boolean;
+  isOnboardingToken?: boolean;
   user?: AuthUserSummary;
   location?: AuthLocationSummary;
+}
+
+export interface DraftFileAsset {
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  fileSize?: number;
+}
+
+export interface PendingRegistrationAuth {
+  fullName: string;
+  email: string;
+  phone: string;
+  password?: string;
+  googleSignupToken?: string;
+  phoneVerificationToken: string;
+  phoneVerifiedAtIso: string;
 }
 
 export type ProfileCreationStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -546,16 +734,46 @@ export type ProfileCreationStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export interface PartnerRegistrationDraft {
   currentStep: ProfileCreationStep;
   photoUri?: string;
+  photoAsset?: DraftFileAsset;
   fullName: string;
+  email?: string;
+  phone?: string;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  locality?: string | null;
+  pincode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  serviceRadiusKm?: number | null;
   city: string;
   eligibilityConfirmed: boolean;
+  emergencyContactName?: string;
+  emergencyContactRelationship?: string;
+  emergencyContactPhone?: string;
   skills: NannyExperienceSkill[];
+  qualifications?: string[];
   experienceDuration: ExperienceDurationBucket;
   experienceYears: number;
+  previousExperience?: string | null;
   languages: string[];
   preferredCare: PreferredCareType[];
+  careTypes?: string[];
+  ageGroups?: string[];
   serviceAreas: string[];
   bio: string;
+  availabilityDays?: string[];
+  availabilityTimings?: string[];
+  availabilitySummary?: string;
+  kycFiles?: {
+    policeVerification?: DraftFileAsset;
+    medicalFitness?: DraftFileAsset;
+    identityProof?: DraftFileAsset;
+    addressProof?: DraftFileAsset;
+    experienceCertificate?: DraftFileAsset;
+  };
+  informationAccuracyAccepted?: boolean;
+  policeConsentAccepted?: boolean;
   lastSavedAt?: string;
 }
 

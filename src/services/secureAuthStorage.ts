@@ -3,13 +3,19 @@ import {
   PartnerProfile,
   PartnerRegistrationDraft,
   PartnerSession,
+  PendingRegistrationAuth,
+  ProfileChangeRequestItem,
 } from '../types/domain';
 
 const KEYCHAIN_SERVICE = 'com.appugenannypartner.session';
 const ONBOARDING_SEEN_KEY = '@appuge_partner/onboarding_seen_v1';
 const REGISTRATION_DRAFT_KEY = '@appuge_partner/registration_draft_v1';
+const PENDING_SIGNUP_KEY = '@appuge_partner/pending_signup_v1';
 const NOTIFICATION_PREFS_KEY = '@appuge_partner/notification_prefs_v1';
 const LOCAL_PROFILE_KEY = '@appuge_partner/local_profile_v1';
+const PROFILE_CHANGE_REQUESTS_KEY = '@appuge_partner/profile_change_requests_v1';
+const PENDING_KYC_QUEUE_KEY = '@appuge_partner/pending_kyc_queue_v1';
+const STABLE_DEVICE_ID_KEY = '@appuge_partner/stable_device_id_v1';
 
 interface KeychainModule {
   setGenericPassword: (
@@ -189,6 +195,105 @@ export const localPreferenceStorage = {
       return raw ? (JSON.parse(raw) as PartnerProfile) : null;
     } catch {
       return null;
+    }
+  },
+
+  async saveProfileChangeRequests(
+    partnerId: string,
+    requests: ProfileChangeRequestItem[],
+  ): Promise<void> {
+    try {
+      await AsyncStorage.setItem(
+        `${PROFILE_CHANGE_REQUESTS_KEY}:${partnerId}`,
+        JSON.stringify(requests),
+      );
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async loadProfileChangeRequests(
+    partnerId: string,
+  ): Promise<ProfileChangeRequestItem[]> {
+    try {
+      const raw = await AsyncStorage.getItem(
+        `${PROFILE_CHANGE_REQUESTS_KEY}:${partnerId}`,
+      );
+      return raw ? (JSON.parse(raw) as ProfileChangeRequestItem[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async savePendingKycQueue(
+    entries: Array<[string, { uri: string; fileName?: string; type?: string }]>,
+  ): Promise<void> {
+    try {
+      await AsyncStorage.setItem(PENDING_KYC_QUEUE_KEY, JSON.stringify(entries));
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async loadPendingKycQueue(): Promise<
+    Array<[string, { uri: string; fileName?: string; type?: string }]>
+  > {
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_KYC_QUEUE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async clearPendingKycQueue(): Promise<void> {
+    try {
+      await AsyncStorage.removeItem(PENDING_KYC_QUEUE_KEY);
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async savePendingSignup(pending: PendingRegistrationAuth): Promise<void> {
+    try {
+      // Never persist plaintext password to AsyncStorage; keep password in memory only
+      const { password: _omitted, ...safePayload } = pending;
+      await AsyncStorage.setItem(PENDING_SIGNUP_KEY, JSON.stringify(safePayload));
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async loadPendingSignup(): Promise<PendingRegistrationAuth | null> {
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_SIGNUP_KEY);
+      return raw ? (JSON.parse(raw) as PendingRegistrationAuth) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async clearPendingSignup(): Promise<void> {
+    try {
+      await AsyncStorage.removeItem(PENDING_SIGNUP_KEY);
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async getOrCreateStableDeviceId(): Promise<string> {
+    try {
+      const existing = await AsyncStorage.getItem(STABLE_DEVICE_ID_KEY);
+      if (existing && existing.trim()) {
+        return existing.trim();
+      }
+      const generated = `appuge-nanny-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 10)}`;
+      await AsyncStorage.setItem(STABLE_DEVICE_ID_KEY, generated);
+      return generated;
+    } catch {
+      return `appuge-nanny-${Date.now().toString(36)}`;
     }
   },
 };

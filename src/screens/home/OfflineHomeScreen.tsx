@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Image,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -17,6 +18,8 @@ import {
   GentleEntrance,
 } from '../../components/ui';
 import { usePartner } from '../../context/PartnerContext';
+import { resolveAuthorizedImageSource } from '../../services/api/kycUploadService';
+import { WaitingForApprovalView } from './WaitingForApprovalView';
 import {
   Colors,
   FontFamilies,
@@ -28,9 +31,12 @@ import {
 
 export const OfflineHomeScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
+  const [avatarError, setAvatarError] = React.useState(false);
   const {
     profile,
     isEligibleForEnquiries,
+    isLoadingWorkspace,
+    refreshWorkspace,
     isUpdatingAvailability,
     availabilityError,
     toggleOnlineStatus,
@@ -39,6 +45,7 @@ export const OfflineHomeScreen: React.FC = () => {
     openVerificationCentre,
     openSubscriptionModal,
     openAvailabilityModal,
+    session,
   } = usePartner();
 
   const missingAvailabilityDetails = Boolean(
@@ -79,6 +86,10 @@ export const OfflineHomeScreen: React.FC = () => {
       .slice(0, 2)
       .toUpperCase() || 'AP';
 
+  React.useEffect(() => {
+    setAvatarError(false);
+  }, [profile?.photoUri, profile?.updatedAt]);
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" />
@@ -105,8 +116,22 @@ export const OfflineHomeScreen: React.FC = () => {
             <Bell size={19} color={Colors.midnightNavy} />
           </TouchableOpacity>
           <View style={styles.avatar} accessible accessibilityLabel={profile?.fullName || 'Partner profile'}>
-            {profile?.photoUri ? (
-              <Image source={{ uri: profile.photoUri }} style={styles.avatarImage} />
+            {resolveAuthorizedImageSource(
+              profile?.photoUri,
+              session?.accessToken,
+              profile?.updatedAt || profile?.submittedAt,
+            ) && !avatarError ? (
+              <Image
+                source={
+                  resolveAuthorizedImageSource(
+                    profile?.photoUri,
+                    session?.accessToken,
+                    profile?.updatedAt || profile?.submittedAt,
+                  )!
+                }
+                style={styles.avatarImage}
+                onError={() => setAvatarError(true)}
+              />
             ) : (
               <Text style={styles.avatarText}>{initials}</Text>
             )}
@@ -114,9 +139,126 @@ export const OfflineHomeScreen: React.FC = () => {
         </View>
       </View>
 
+      {profile?.profileSubmitted &&
+      profile.verification.overallState === 'UNDER_REVIEW' ? (
+        <WaitingForApprovalView onOpenVerification={openVerificationCentre} />
+      ) : profile?.verification.overallState === 'ADDITIONAL_INFO_REQUIRED' ||
+        profile?.verification.overallState === 'REJECTED' ? (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isLoadingWorkspace}
+              onRefresh={() => {
+                void refreshWorkspace();
+              }}
+            />
+          }>
+          <GentleEntrance style={styles.content}>
+            <View style={styles.restrictionNotice}>
+              <Text
+                style={[
+                  styles.restrictionText,
+                  { fontWeight: '700', marginBottom: 4 },
+                ]}>
+                {profile.verification.overallState === 'REJECTED'
+                  ? 'APPLICATION NOT APPROVED'
+                  : 'CORRECTION NEEDED · DOCUMENT REVIEW'}
+              </Text>
+              <Text style={styles.restrictionText}>
+                {profile.verification.rejectionReason ||
+                  profile.verification.actionRequiredReason ||
+                  profile.adminNote ||
+                  profile.verification.statusMessage}
+              </Text>
+            </View>
+
+            <View style={{ width: '100%', gap: Spacing.xs }}>
+              <Text style={Typography.label}>DOCUMENT REVIEW STATUS</Text>
+              {(
+                [
+                  {
+                    key: 'profilePhoto',
+                    label: 'Profile Photo',
+                    doc: profile.kycDocuments?.profilePhoto,
+                    fallbackStatus:
+                      profile.verification.verificationPhoto?.status,
+                    fallbackNote:
+                      profile.verification.verificationPhoto?.reviewerNote,
+                  },
+                  {
+                    key: 'policeVerification',
+                    label: 'Police Verification',
+                    doc: profile.kycDocuments?.policeVerification,
+                    fallbackStatus: undefined,
+                    fallbackNote: undefined,
+                  },
+                  {
+                    key: 'medicalFitness',
+                    label: 'Medical Fitness',
+                    doc: profile.kycDocuments?.medicalFitness,
+                    fallbackStatus:
+                      profile.verification.fitnessVerification.status,
+                    fallbackNote:
+                      profile.verification.fitnessVerification.reviewerNote,
+                  },
+                  {
+                    key: 'identityProof',
+                    label: 'Identity Proof',
+                    doc: profile.kycDocuments?.identityProof,
+                    fallbackStatus: profile.verification.identityProof.status,
+                    fallbackNote:
+                      profile.verification.identityProof.reviewerNote,
+                  },
+                  {
+                    key: 'addressProof',
+                    label: 'Address Proof',
+                    doc: profile.kycDocuments?.addressProof,
+                    fallbackStatus: profile.verification.addressProof.status,
+                    fallbackNote: profile.verification.addressProof.reviewerNote,
+                  },
+                ] as const
+              ).map(item => {
+                const statusText =
+                  item.doc?.reviewStatus || item.fallbackStatus || 'Not uploaded';
+                const noteText = item.doc?.reviewNote || item.fallbackNote;
+                return (
+                  <View key={item.key} style={styles.errorCard}>
+                    <Text style={Typography.bodyStrong}>
+                      {item.label} · {statusText}
+                    </Text>
+                    {noteText ? (
+                      <Text style={styles.errorText}>Note: {noteText}</Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+
+            <AtelierButton
+              label={
+                profile.verification.overallState === 'ADDITIONAL_INFO_REQUIRED'
+                  ? 'Replace Flagged Document'
+                  : 'View Documents & Status'
+              }
+              onPress={openVerificationCentre}
+              testID="offline-review-docs-btn"
+            />
+          </GentleEntrance>
+        </ScrollView>
+      ) : (
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoadingWorkspace}
+            onRefresh={() => {
+              void refreshWorkspace();
+            }}
+          />
+        }>
         <GentleEntrance style={styles.content}>
           <NannyBreakIllustration />
 
@@ -143,21 +285,42 @@ export const OfflineHomeScreen: React.FC = () => {
 
           {restrictionMessage ? (
             <View style={styles.restrictionNotice}>
-              <Text style={styles.restrictionText}>{restrictionMessage}</Text>
-              <AtelierButton
-                label={
-                  !profile?.profileSubmitted
-                    ? 'Complete Profile'
-                    : profile.verification.overallState !== 'APPROVED'
-                      ? 'Open Verification'
-                      : profile.subscription.status !== 'ACTIVE'
-                        ? 'View Membership'
-                        : 'Update Availability'
-                }
-                variant="secondary"
-                onPress={restrictionAction}
-                testID="offline-eligibility-action-btn"
-              />
+              {profile?.verification.overallState === 'UNDER_REVIEW' ? (
+                <>
+                  <Text
+                    style={[
+                      styles.restrictionText,
+                      { fontWeight: '700', marginBottom: 4 },
+                    ]}>
+                    DOCUMENTS SUBMITTED · PENDING ADMIN APPROVAL
+                  </Text>
+                  <Text style={styles.restrictionText}>
+                    Your documents have been submitted successfully. Our admin
+                    team is reviewing your profile. You will be notified once
+                    verification is complete.
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.restrictionText}>
+                    {restrictionMessage}
+                  </Text>
+                  <AtelierButton
+                    label={
+                      !profile?.profileSubmitted
+                        ? 'Complete Profile'
+                        : profile.verification.overallState !== 'APPROVED'
+                          ? 'Open Verification'
+                          : profile.subscription.status !== 'ACTIVE'
+                            ? 'View Membership'
+                            : 'Update Availability'
+                    }
+                    variant="secondary"
+                    onPress={restrictionAction}
+                    testID="offline-eligibility-action-btn"
+                  />
+                </>
+              )}
             </View>
           ) : null}
 
@@ -198,6 +361,7 @@ export const OfflineHomeScreen: React.FC = () => {
           </View>
         </GentleEntrance>
       </ScrollView>
+      )}
     </View>
   );
 };

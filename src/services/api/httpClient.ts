@@ -56,6 +56,7 @@ export class PartnerHttpClient {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method: options.method ?? 'GET',
         headers,
+        credentials: 'omit',
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
         signal: controller.signal,
       });
@@ -64,10 +65,11 @@ export class PartnerHttpClient {
       const payload = text ? safeJsonParse(text) : null;
 
       if (!response.ok) {
+        const msg = extractErrorMessage(payload);
         if (response.status === 401) {
           throw new PartnerApiError(
             'UNAUTHORIZED',
-            payload?.message ||
+            msg ||
               'Invalid or expired verification code. Please check the code or resend OTP.',
             { status: 401 },
           );
@@ -75,17 +77,22 @@ export class PartnerHttpClient {
         if (response.status === 403) {
           throw new PartnerApiError(
             'FORBIDDEN_ROLE',
-            payload?.message ||
-              'This account is suspended or not authorized as an Appuge Nanny Partner. Please contact support.',
+            msg || `Access denied (${path}). Please contact support.`,
             { status: 403 },
           );
         }
         if (response.status === 429) {
+          const retryAfterSeconds = parseRetryAfterSeconds(
+            response.headers?.get?.('retry-after'),
+            payload,
+          );
           throw new PartnerApiError(
             'RATE_LIMITED',
-            payload?.message ||
-              'Too many attempts. Please wait a minute before trying again.',
-            { status: 429, retryable: true },
+            msg ||
+              (retryAfterSeconds
+                ? `Too many attempts. Please wait ${retryAfterSeconds} seconds before trying again.`
+                : 'Too many attempts. Please wait a minute before trying again.'),
+            { status: 429, retryable: true, retryAfterSeconds },
           );
         }
         if (response.status === 409) {
@@ -104,22 +111,34 @@ export class PartnerHttpClient {
               { status: 409 },
             );
           }
+          if (
+            path.includes('booking') ||
+            reason === 'STALE_BOOKING_CONFLICT'
+          ) {
+            throw new PartnerApiError(
+              'STALE_BOOKING_CONFLICT',
+              msg || 'This booking changed on the server. Refreshing latest status.',
+              { status: 409, retryable: true },
+            );
+          }
           throw new PartnerApiError(
-            'STALE_BOOKING_CONFLICT',
-            payload?.message || 'This booking changed on the server. Refreshing latest status.',
-            { status: 409, retryable: true },
+            'CONFLICT',
+            msg ||
+              'An account with this phone number or email already exists. Please sign in instead.',
+            { status: 409 },
           );
         }
         if (response.status === 422 || response.status === 400) {
+          const fieldErrors = extractFieldErrors(payload);
           throw new PartnerApiError(
             'VALIDATION_ERROR',
-            payload?.message || 'Please review the submitted details and try again.',
-            { status: response.status },
+            msg || 'Please review the submitted details and try again.',
+            { status: response.status, fieldErrors },
           );
         }
         throw new PartnerApiError(
           'SERVER_ERROR',
-          payload?.message || `Server returned status ${response.status}.`,
+          msg || `Server returned status ${response.status}.`,
           { status: response.status, retryable: response.status >= 500 },
         );
       }
@@ -176,6 +195,7 @@ export class PartnerHttpClient {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers,
+        credentials: 'omit',
         body: formData,
         signal: controller.signal,
       });
@@ -184,23 +204,57 @@ export class PartnerHttpClient {
       const payload = text ? safeJsonParse(text) : null;
 
       if (!response.ok) {
+        const msg = extractErrorMessage(payload);
         if (response.status === 401) {
           throw new PartnerApiError(
             'UNAUTHORIZED',
-            payload?.message || 'Session expired. Please sign in again.',
+            msg || 'Session expired. Please sign in again.',
             { status: 401 },
+          );
+        }
+        if (response.status === 403) {
+          throw new PartnerApiError(
+            'FORBIDDEN_ROLE',
+            msg || `Access denied (${path}). Please contact support.`,
+            { status: 403 },
+          );
+        }
+        if (response.status === 409) {
+          throw new PartnerApiError(
+            'CONFLICT',
+            msg ||
+              'An account with this phone number or email already exists. Please sign in instead.',
+            { status: 409 },
+          );
+        }
+        if (response.status === 429) {
+          const retryAfterSeconds = parseRetryAfterSeconds(
+            response.headers?.get?.('retry-after'),
+            payload,
+          );
+          throw new PartnerApiError(
+            'RATE_LIMITED',
+            msg || 'Too many attempts. Please wait before trying again.',
+            { status: 429, retryable: true, retryAfterSeconds },
           );
         }
         if (response.status === 413) {
           throw new PartnerApiError(
             'VALIDATION_ERROR',
-            'Image is too large for upload. Please choose a smaller photo.',
+            'File is too large for upload. Please choose a smaller file.',
             { status: 413 },
+          );
+        }
+        if (response.status === 400 || response.status === 422) {
+          throw new PartnerApiError(
+            'VALIDATION_ERROR',
+            msg || 'Please review the submitted files and details and try again.',
+            { status: response.status, fieldErrors: extractFieldErrors(payload) },
           );
         }
         throw new PartnerApiError(
           'SERVER_ERROR',
-          payload?.message || 'Unable to upload photo right now. Please try again.',
+          msg || 'Unable to upload right now. Please try again.',
           { status: response.status, retryable: response.status >= 500 },
         );
       }
@@ -234,4 +288,87 @@ function safeJsonParse(raw: string): Record<string, any> | null {
   } catch {
     return null;
   }
+}
+
+export function parseRetryAfterSeconds(
+  headerValue: string | null | undefined,
+  payload?: unknown,
+): number | undefined {
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    const bodyRetry =
+      typeof obj.retryAfterSeconds === 'number'
+        ? obj.retryAfterSeconds
+        : typeof obj.retryAfter === 'number'
+          ? obj.retryAfter
+          : undefined;
+    if (bodyRetry !== undefined && Number.isFinite(bodyRetry) && bodyRetry > 0) {
+      return Math.ceil(bodyRetry);
+    }
+  }
+  if (!headerValue) {
+    return undefined;
+  }
+  const numeric = Number(headerValue.trim());
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return Math.ceil(numeric);
+  }
+  const dateMs = Date.parse(headerValue);
+  if (!Number.isNaN(dateMs)) {
+    const diff = Math.ceil((dateMs - Date.now()) / 1000);
+    return diff > 0 ? diff : undefined;
+  }
+  return undefined;
+}
+
+export function extractFieldErrors(
+  payload: unknown,
+): Record<string, string> | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+  const obj = payload as Record<string, unknown>;
+  if (
+    obj.fieldErrors &&
+    typeof obj.fieldErrors === 'object' &&
+    !Array.isArray(obj.fieldErrors)
+  ) {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(
+      obj.fieldErrors as Record<string, unknown>,
+    )) {
+      if (typeof v === 'string' && v.trim()) {
+        out[k] = v.trim();
+      } else if (Array.isArray(v) && typeof v[0] === 'string') {
+        out[k] = v[0].trim();
+      }
+    }
+    if (Object.keys(out).length > 0) {
+      return out;
+    }
+  }
+  return undefined;
+}
+
+export function extractErrorMessage(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+  const obj = payload as Record<string, unknown>;
+  const candidates = [obj.message, obj.detail, obj.error];
+  for (const cand of candidates) {
+    if (typeof cand === 'string' && cand.trim()) {
+      return cand.trim();
+    }
+    if (Array.isArray(cand)) {
+      const joined = cand
+        .map(item => (typeof item === 'string' ? item.trim() : ''))
+        .filter(Boolean)
+        .join('. ');
+      if (joined) {
+        return joined;
+      }
+    }
+  }
+  return undefined;
 }

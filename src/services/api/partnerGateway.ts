@@ -3,22 +3,31 @@ import {
   BookingEarningRecord,
   BroadcastCustomerRequestInput,
   BroadcastDispatchResult,
+  ChildAgeGroup,
   CommissionRule,
   CommissionRuleAuditItem,
   CustomerEnquiry,
+  DayKey,
   EmployerReference,
   ExpectedRatesConfig,
   FitnessVerificationRecord,
+  KycDocumentRecord,
   ManagedBooking,
+  NannyExperienceSkill,
   NannyIncident,
+  PartnerAccountInfo,
   PartnerNotification,
   PartnerProfile,
   PartnerRegistrationDraft,
   PartnerSession,
   PaymentMethodOption,
   PaymentsOverviewSnapshot,
+  PreferredCareType,
+  ProfileChangeRequestItem,
+  ProfilePhotoMeta,
   RequestDispatchRecord,
   SavedPayoutMethod,
+  ScreeningChecklistStatus,
   ScreeningDocumentSlot,
   SubscriptionTransaction,
   UpcomingCareSession,
@@ -29,9 +38,19 @@ import {
   isPartnerEligibleForEnquiries,
 } from '../../types/domain';
 import { PartnerApiError } from './errors';
-import { PartnerHttpClient } from './httpClient';
+import { PartnerHttpClient, extractErrorMessage } from './httpClient';
 import { LIVE_API_PATHS } from './liveApiEndpoints';
-import { isRemoteBackendConfigured, PARTNER_ENV_CONFIG } from './config';
+import {
+  BackendKycDocType,
+  KycUploadResponse,
+  uploadKycDocument,
+} from './kycUploadService';
+import {
+  APP_VERSION,
+  isRemoteBackendConfigured,
+  PARTNER_ENV_CONFIG,
+} from './config';
+import { localPreferenceStorage } from '../secureAuthStorage';
 import {
   DEMO_INFO_REQUIRED_PARTNER,
   DEMO_INCOMPLETE_PARTNER,
@@ -51,6 +70,7 @@ import {
   deriveWalletSummaryFromLedger,
 } from '../../data/demoFixtures';
 import {
+  calculateAgeFromDob,
   calculateNetEarningsPaise,
   computeProfileCompletion,
 } from '../../utils/formatting';
@@ -79,15 +99,19 @@ export interface VerifyOtpParams {
   otp: string;
   challengeId: string;
   mode?: 'login' | 'signup';
+  purpose?: 'login' | 'register';
   name?: string;
+  email?: string;
   city?: string;
   locality?: string;
 }
 
 export type BackendApplicationStatus =
-  | 'verified'
+  | 'draft'
   | 'pending'
+  | 'correction_needed'
   | 'rejected'
+  | 'verified'
   | 'incomplete';
 
 export interface VerifyOtpResult {
@@ -95,11 +119,161 @@ export interface VerifyOtpResult {
   isNewPartner: boolean;
   profile: PartnerProfile | null;
   applicationStatus?: BackendApplicationStatus;
+  phoneVerificationToken?: string;
+}
+
+export interface RegisterDraftAccountParams {
+  fullName: string;
+  email: string;
+  phone: string;
+  password?: string;
+  googleSignupToken?: string;
+  phoneVerificationToken: string;
+  submitApplication?: boolean;
+}
+
+export interface WizardProfileSavePayload {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  dateOfBirth?: string;
+  gender?: string;
+  emergencyContact?: {
+    name: string;
+    relationship: string;
+    phone: string;
+  };
+  previousExperience?: string;
+  city?: string;
+  locality?: string;
+  pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  serviceRadiusKm?: number;
+  serviceAreas?: string[];
+  careTypes?: string[];
+  ageGroups?: string[];
+  languages?: string[];
+  qualifications?: string[];
+  experienceYears?: number;
+  bio?: string;
+  availabilitySchedule?: {
+    days: string[];
+    timings: string[];
+    summary: string;
+  };
+  informationAccuracyAccepted?: boolean;
+  policeConsentAccepted?: boolean;
+}
+
+export interface RegisterPartnerParams {
+  fullName: string;
+  phone: string;
+  email?: string;
+  address: string;
+  phoneVerificationToken?: string;
+  password?: string;
+  googleSignupToken?: string;
+  city?: string;
+  locality?: string;
+  pincode?: string;
+  dateOfBirth?: string;
+  gender?: string;
+  preferredLanguage?: string;
+  experienceYears?: number;
+  bio?: string;
+  emergencyContact?: string | { name?: string; phone?: string; relation?: string };
+  careTypes?: string[];
+  ageGroups?: string[];
+  languages?: string[];
+  qualifications?: string[];
+  serviceAreas?: string[];
+  informationAccuracyAccepted?: boolean;
+  policeConsentAccepted?: boolean;
+  files?: Partial<
+    Record<
+      | 'profilePhoto'
+      | 'policeVerification'
+      | 'medicalFitness'
+      | 'identityProof'
+      | 'addressProof'
+      | 'experienceCertificate',
+      { uri: string; fileName?: string; type?: string; fileSize?: number }
+    >
+  >;
 }
 
 export interface PartnerBackendGateway {
-  requestOtp(phone: string): Promise<OtpRequestResult>;
+  requestOtp(
+    phone: string,
+    purpose?: 'login' | 'register',
+  ): Promise<OtpRequestResult>;
   verifyOtp(params: VerifyOtpParams): Promise<VerifyOtpResult>;
+  registerDraftAccount?(params: RegisterDraftAccountParams): Promise<{
+    registered: boolean;
+    session: PartnerSession;
+    applicationStatus: BackendApplicationStatus;
+  }>;
+  registerPartner?(
+    params: RegisterPartnerParams,
+  ): Promise<{ registered: boolean; session?: PartnerSession }>;
+  loginWithPassword?(
+    phoneOrEmail: string,
+    password: string,
+  ): Promise<{
+    session: PartnerSession;
+    profile: PartnerProfile;
+    applicationStatus: BackendApplicationStatus;
+  }>;
+  loginWithGoogleIdToken?(
+    credential: string,
+    mode?: 'login' | 'signup',
+  ): Promise<
+    | {
+        needsRegistration: true;
+        googleSignupToken?: string;
+        name?: string;
+        email?: string;
+      }
+    | {
+        needsRegistration?: false;
+        session: PartnerSession;
+        profile: PartnerProfile;
+        applicationStatus: BackendApplicationStatus;
+      }
+  >;
+  logoutSession?(session: PartnerSession): Promise<void>;
+  saveWizardStepProfile?(
+    session: PartnerSession,
+    payload: WizardProfileSavePayload,
+  ): Promise<PartnerProfile>;
+  uploadWizardKycDocument?(
+    session: PartnerSession,
+    docType: BackendKycDocType,
+    pickedFile: {
+      uri: string;
+      fileName?: string;
+      type?: string;
+      fileSize?: number;
+    },
+    onProgress?: (progressPct: number) => void,
+  ): Promise<{
+    profile: PartnerProfile;
+    document: KycDocumentRecord | null;
+  }>;
+  submitApplication?(
+    session: PartnerSession,
+    payload: {
+      informationAccuracyAccepted: boolean;
+      policeConsentAccepted: boolean;
+    },
+  ): Promise<PartnerProfile>;
+  registerPushToken?(session: PartnerSession, pushToken: string): Promise<void>;
+  markNotificationRead?(
+    session: PartnerSession,
+    notificationId: string,
+  ): Promise<void>;
+  markAllNotificationsRead?(session: PartnerSession): Promise<void>;
   enterDemoSandbox(preset: DemoSandboxPreset): Promise<{
     session: PartnerSession;
     profile: PartnerProfile;
@@ -119,13 +293,37 @@ export interface PartnerBackendGateway {
       uri: string;
       type?: string;
       fileName?: string;
-      documentType?: 'PROFILE_PHOTO' | 'VERIFICATION_PHOTO' | 'IDENTITY_PROOF' | 'ADDRESS_PROOF' | 'FITNESS_DOCUMENT';
+      documentType?:
+        | 'PROFILE_PHOTO'
+        | 'VERIFICATION_PHOTO'
+        | 'IDENTITY_PROOF'
+        | 'ADDRESS_PROOF'
+        | 'FITNESS_DOCUMENT'
+        | 'POLICE_VERIFICATION'
+        | 'EXPERIENCE_CERTIFICATE';
     },
   ): Promise<{ photoUrl: string }>;
   patchNannyProfile(
     session: PartnerSession,
     payload: Record<string, unknown>,
   ): Promise<PartnerProfile>;
+  submitProfileChangeRequest(
+    session: PartnerSession,
+    input: {
+      changes: Record<string, unknown>;
+      summaryItems: Array<{
+        fieldKey: string;
+        fieldLabel: string;
+        previousValue: string;
+        requestedValue: string;
+      }>;
+      reason: string;
+    },
+  ): Promise<{
+    profile: PartnerProfile;
+    request: ProfileChangeRequestItem;
+    appliedImmediately: boolean;
+  }>;
   submitScreeningDocument(
     session: PartnerSession,
     kind: 'identity' | 'address',
@@ -283,6 +481,7 @@ export interface PartnerBackendGateway {
     session: PartnerSession,
     params: { bookingId: string; text: string },
   ): Promise<ManagedBooking>;
+  clearCache?(partnerId?: string): void;
 }
 
 interface BackendOtpRequestResponse {
@@ -303,6 +502,7 @@ interface BackendOtpVerifyResponse {
   isNewUser?: boolean;
   token?: string;
   refreshToken?: string;
+  phoneVerificationToken?: string;
   user?: {
     id: string;
     name?: string;
@@ -325,20 +525,821 @@ interface BackendOtpVerifyResponse {
   profile?: PartnerProfile | null;
 }
 
+interface BackendAccountObject {
+  id: string;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  location?: string;
+  role?: string;
+  isActive?: boolean;
+  isVerified?: boolean;
+  dateJoined?: string | null;
+  lastLogin?: string | null;
+}
+
+interface BackendApplicationDocument {
+  documentId?: string;
+  id?: string;
+  name?: string;
+  fileName?: string;
+  mimeType?: string;
+  dataUrl?: string;
+  fileUrl?: string;
+  url?: string;
+  uploadedAt?: string;
+  reviewStatus?: string;
+  reviewNote?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+}
+
 interface BackendNannyMeResponse {
-  user?: BackendOtpVerifyResponse['user'];
+  account?: BackendAccountObject | null;
+  user?: (BackendOtpVerifyResponse['user'] & Partial<BackendAccountObject>) | null;
   application?: {
     id?: string;
+    userId?: string;
     status?: string;
     fullName?: string;
+    phone?: string;
+    email?: string;
+    isVerified?: boolean;
+    dateOfBirth?: string | null;
+    gender?: string | null;
+    age?: number | null;
+    address?: string | null;
     city?: string;
     locality?: string;
+    state?: string | null;
+    pincode?: string | null;
+    preferredLanguage?: string | null;
+    emergencyContact?:
+      | string
+      | { name?: string; phone?: string; relation?: string; relationship?: string }
+      | null;
+    yearsOfExperience?: number | null;
+    experienceYears?: number | null;
+    previousExperience?: string | null;
+    preferredWorkType?: string | string[] | null;
+    careTypes?: string[];
+    ageGroups?: string[];
     serviceAreas?: string[];
+    serviceRadiusKm?: number | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    bio?: string;
+    languages?: string[];
+    languagesKnown?: string[];
+    qualifications?: string[];
+    profilePhoto?: string | BackendApplicationDocument | null;
+    photoUrl?: string;
+    photoUri?: string;
     onboardingCompleted?: boolean;
     kycCompleted?: boolean;
     profileSubmitted?: boolean;
+    workArrangements?: PartnerProfile['workArrangements'];
+    hourlyRate?: string | number | null;
+    eightHourRate?: string | number | null;
+    twelveHourRate?: string | number | null;
+    dayShiftMonthlySalary?: string | number | null;
+    nightShiftRate?: string | number | null;
+    nightShiftMonthlySalary?: string | number | null;
+    liveInMonthlySalary?: string | number | null;
+    dailyRate?: string | number | null;
+    weeklyRate?: string | number | null;
+    expectedMonthlySalary?: string | number | null;
+    minimumExpectedSalary?: string | number | null;
+    salaryNegotiable?: boolean;
+    salaryUpdatedAt?: string;
+    arrangementSchedules?: PartnerProfile['arrangementSchedules'];
+    availabilitySchedule?: {
+      days?: string[];
+      timings?: string | string[];
+      summary?: string;
+    } | null;
+    isAvailableForBooking?: boolean;
+    documents?:
+      | {
+          profilePhoto?: BackendApplicationDocument | null;
+          profile_photo?: BackendApplicationDocument | null;
+          policeVerification?: BackendApplicationDocument | null;
+          police_verification?: BackendApplicationDocument | null;
+          medicalFitness?: BackendApplicationDocument | null;
+          medical_fitness?: BackendApplicationDocument | null;
+          identityProof?: BackendApplicationDocument | null;
+          identity_proof?: BackendApplicationDocument | null;
+          addressProof?: BackendApplicationDocument | null;
+          address_proof?: BackendApplicationDocument | null;
+          experienceCertificate?: BackendApplicationDocument | null;
+          experience_certificate?: BackendApplicationDocument | null;
+        }
+      | Array<BackendApplicationDocument & { docType?: string; type?: string }>
+      | null;
+    kycDocuments?: Array<
+      BackendApplicationDocument & { docType?: string; type?: string }
+    > | null;
+    policeConsentAccepted?: boolean;
+    referenceContacts?: Array<{
+      name?: string;
+      relation?: string;
+      phone?: string;
+      role?: string;
+      city?: string;
+    }>;
+    screeningSummary?: Record<string, unknown> | null;
+    eligibilityConfirmed?: boolean;
+    informationAccuracyAccepted?: boolean;
+    adminNote?: string | null;
+    submittedAt?: string | null;
+    verifiedAt?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+    profileChangeRequests?: ProfileChangeRequestItem[];
   } | null;
   profile?: PartnerProfile | null;
+  profileChangeRequests?: ProfileChangeRequestItem[];
+  data?: BackendNannyMeResponse | null;
+  result?: BackendNannyMeResponse | null;
+}
+
+function unwrapNannyMeResponse(
+  raw: BackendNannyMeResponse | null | undefined,
+): BackendNannyMeResponse {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const inner = raw.data ?? raw.result;
+  if (
+    inner &&
+    typeof inner === 'object' &&
+    ('application' in inner || 'account' in inner || 'user' in inner || 'profile' in inner)
+  ) {
+    return inner;
+  }
+  return raw;
+}
+
+function isApplicationProfilePopulated(
+  app?: BackendNannyMeResponse['application'],
+): boolean {
+  if (!app) {
+    return false;
+  }
+  const appStatus = mapApplicationStatus(app.status);
+  const docs = app.documents;
+  const hasDocObj = Boolean(
+    (docs && !Array.isArray(docs) && Object.values(docs).some(Boolean)) ||
+      (Array.isArray(docs) && docs.length > 0) ||
+      (Array.isArray(app.kycDocuments) && app.kycDocuments.length > 0) ||
+      app.profilePhoto,
+  );
+  return Boolean(
+    appStatus !== 'incomplete' ||
+      app.profileSubmitted ||
+      app.onboardingCompleted ||
+      app.kycCompleted ||
+      app.informationAccuracyAccepted ||
+      app.submittedAt ||
+      app.verifiedAt ||
+      hasDocObj ||
+      (app.bio && app.bio.trim().length > 0) ||
+      (app.address && app.address.trim().length > 0) ||
+      (Array.isArray(app.serviceAreas) && app.serviceAreas.length > 0) ||
+      (Array.isArray(app.workArrangements) && app.workArrangements.length > 0) ||
+      app.hourlyRate ||
+      app.eightHourRate ||
+      app.twelveHourRate ||
+      app.dayShiftMonthlySalary ||
+      app.nightShiftRate ||
+      app.liveInMonthlySalary ||
+      app.expectedMonthlySalary,
+  );
+}
+
+function normalizeWeekdayShort(raw: string): DayKey | null {
+  const lower = raw.trim().toLowerCase();
+  if (lower.startsWith('mon')) return 'Mon';
+  if (lower.startsWith('tue')) return 'Tue';
+  if (lower.startsWith('wed')) return 'Wed';
+  if (lower.startsWith('thu')) return 'Thu';
+  if (lower.startsWith('fri')) return 'Fri';
+  if (lower.startsWith('sat')) return 'Sat';
+  if (lower.startsWith('sun')) return 'Sun';
+  return null;
+}
+
+function mapDocReviewToChecklistStatus(
+  reviewStatus?: string | null,
+  fallback: ScreeningChecklistStatus = 'SUBMITTED',
+): ScreeningChecklistStatus {
+  const s = (reviewStatus || '').trim().toUpperCase();
+  if (s === 'APPROVED' || s === 'VERIFIED') return 'VERIFIED';
+  if (
+    s === 'REJECTED' ||
+    s === 'DECLINED' ||
+    s === 'ACTION_REQUIRED' ||
+    s === 'CORRECTION_NEEDED' ||
+    s === 'CHANGES_REQUESTED'
+  ) {
+    return 'ACTION_REQUIRED';
+  }
+  if (s === 'UNDER_REVIEW' || s === 'IN_REVIEW') return 'UNDER_REVIEW';
+  if (s === 'PENDING' || s === 'SUBMITTED') return 'SUBMITTED';
+  return fallback;
+}
+
+function toKycDocumentRecord(
+  docType: string,
+  doc?: BackendApplicationDocument | string | null,
+): KycDocumentRecord | null {
+  if (!doc) {
+    return null;
+  }
+  if (typeof doc === 'string') {
+    return { docType, url: doc, fileUrl: doc, dataUrl: doc, reviewStatus: 'PENDING' };
+  }
+  return {
+    documentId: doc.documentId ?? doc.id,
+    id: doc.id ?? doc.documentId,
+    docType,
+    name: doc.name ?? doc.fileName,
+    fileName: doc.fileName ?? doc.name,
+    mimeType: doc.mimeType,
+    dataUrl: doc.dataUrl ?? doc.fileUrl ?? doc.url,
+    fileUrl: doc.fileUrl ?? doc.url ?? doc.dataUrl,
+    url: doc.url ?? doc.fileUrl ?? doc.dataUrl,
+    uploadedAt: doc.uploadedAt,
+    reviewStatus: doc.reviewStatus,
+    reviewNote: doc.reviewNote ?? null,
+    reviewedByName: doc.reviewedByName ?? null,
+    reviewedAt: doc.reviewedAt ?? null,
+  };
+}
+
+function parseEmergencyContact(
+  raw:
+    | string
+    | { name?: string; phone?: string; relation?: string; relationship?: string }
+    | null
+    | undefined,
+): PartnerProfile['emergencyContact'] {
+  if (!raw) {
+    return undefined;
+  }
+  if (typeof raw === 'object') {
+    const name = (raw.name || '').trim();
+    const phone = (raw.phone || '').trim();
+    const relationship = (raw.relationship || raw.relation || '').trim() || undefined;
+    if (!name && !phone) {
+      return undefined;
+    }
+    return { name, phone, relationship };
+  }
+  const str = String(raw).trim();
+  if (!str) {
+    return undefined;
+  }
+  const phoneMatch = str.match(/(\+?\d[\d\s-]{7,15})/);
+  const phone = phoneMatch ? phoneMatch[1].trim() : '';
+  const name = phone ? str.replace(phoneMatch![0], '').replace(/[-,|·]+/g, ' ').trim() : str;
+  return { name, phone };
+}
+
+function extractDocFromBackend(
+  app: NonNullable<BackendNannyMeResponse['application']>,
+  camelKey:
+    | 'profilePhoto'
+    | 'policeVerification'
+    | 'medicalFitness'
+    | 'identityProof'
+    | 'addressProof'
+    | 'experienceCertificate',
+  snakeKey:
+    | 'profile_photo'
+    | 'police_verification'
+    | 'medical_fitness'
+    | 'identity_proof'
+    | 'address_proof'
+    | 'experience_certificate',
+): BackendApplicationDocument | null {
+  const docs = app.documents;
+  if (docs && !Array.isArray(docs)) {
+    const hit = docs[camelKey] ?? docs[snakeKey];
+    if (hit) {
+      return hit;
+    }
+  }
+  const arrays = [
+    ...(Array.isArray(docs) ? docs : []),
+    ...(Array.isArray(app.kycDocuments) ? app.kycDocuments : []),
+  ];
+  const matched = arrays.find(d => {
+    const dt = (d?.docType || d?.type || '').trim().toLowerCase();
+    return dt === snakeKey || dt === camelKey.toLowerCase();
+  });
+  return matched ?? null;
+}
+
+function hydratePartnerProfileFromBackend(
+  base: PartnerProfile,
+  me: BackendNannyMeResponse,
+): PartnerProfile {
+  const merged: PartnerProfile = deepClone(base);
+  const acct = me?.account ?? me?.user ?? null;
+  const app = me?.application ?? null;
+
+  if (acct) {
+    const accountInfo: PartnerAccountInfo = {
+      id: acct.id || merged.id,
+      username: acct.username || merged.username,
+      firstName: acct.firstName || merged.firstName,
+      lastName: acct.lastName || merged.lastName,
+      email: acct.email || merged.email,
+      phone: acct.phone || merged.phone,
+      isActive: acct.isActive ?? merged.accountActive ?? true,
+      isVerified: acct.isVerified ?? merged.phoneVerified ?? false,
+      dateJoined: acct.dateJoined ?? merged.account?.dateJoined ?? null,
+      lastLogin: acct.lastLogin ?? merged.account?.lastLogin ?? null,
+    };
+    merged.account = accountInfo;
+    if (accountInfo.username) merged.username = accountInfo.username;
+    if (accountInfo.firstName) merged.firstName = accountInfo.firstName;
+    if (accountInfo.lastName) merged.lastName = accountInfo.lastName;
+    if (accountInfo.email) merged.email = accountInfo.email;
+    if (accountInfo.phone) merged.phone = accountInfo.phone;
+    merged.accountActive = accountInfo.isActive;
+    merged.phoneVerified = accountInfo.isVerified;
+    if ((!merged.fullName || merged.fullName === 'Appuge Partner') && (accountInfo.firstName || accountInfo.lastName)) {
+      merged.fullName = [accountInfo.firstName, accountInfo.lastName].filter(Boolean).join(' ').trim();
+    }
+  }
+
+  if (app) {
+    if (app.id) merged.applicationId = app.id;
+    if (app.fullName?.trim()) {
+      merged.fullName = app.fullName.trim();
+      if (!merged.firstName) {
+        const parts = app.fullName.trim().split(/\s+/);
+        merged.firstName = parts[0];
+        if (parts.length > 1 && !merged.lastName) {
+          merged.lastName = parts.slice(1).join(' ');
+        }
+      }
+    }
+    if (app.phone?.trim()) merged.phone = app.phone.trim();
+    if (app.email?.trim()) merged.email = app.email.trim();
+    if (app.isVerified !== undefined) merged.phoneVerified = app.isVerified;
+    if (app.dateOfBirth !== undefined) merged.dateOfBirth = app.dateOfBirth;
+    if (app.gender !== undefined) merged.gender = app.gender;
+    merged.age =
+      typeof app.age === 'number'
+        ? app.age
+        : calculateAgeFromDob(app.dateOfBirth ?? merged.dateOfBirth);
+    if (app.address !== undefined) merged.address = app.address;
+    if (app.city?.trim()) merged.city = app.city.trim();
+    if (app.locality !== undefined) merged.locality = app.locality;
+    if (app.state !== undefined) merged.state = app.state;
+    if (app.pincode !== undefined) merged.pincode = app.pincode;
+    if (app.preferredLanguage !== undefined) merged.preferredLanguage = app.preferredLanguage;
+
+    const parsedEmergency = parseEmergencyContact(app.emergencyContact);
+    if (parsedEmergency) merged.emergencyContact = parsedEmergency;
+
+    const expYears = app.experienceYears ?? app.yearsOfExperience;
+    if (typeof expYears === 'number' && Number.isFinite(expYears)) {
+      merged.experienceYears = expYears;
+    }
+    if (app.previousExperience !== undefined) merged.previousExperience = app.previousExperience;
+    if (app.preferredWorkType !== undefined) {
+      merged.preferredWorkType = Array.isArray(app.preferredWorkType)
+        ? app.preferredWorkType.filter(Boolean).join(', ')
+        : app.preferredWorkType;
+    }
+
+    if (Array.isArray(app.careTypes)) {
+      merged.careTypes = app.careTypes;
+      if (app.careTypes.length > 0 && (!merged.preferredCare || merged.preferredCare.length === 0)) {
+        merged.preferredCare = app.careTypes as PreferredCareType[];
+      }
+    }
+    if (Array.isArray(app.ageGroups)) {
+      merged.ageGroups = app.ageGroups;
+      if (app.ageGroups.length > 0 && (!merged.supportedAgeGroups || merged.supportedAgeGroups.length === 0)) {
+        merged.supportedAgeGroups = app.ageGroups as ChildAgeGroup[];
+      }
+    }
+    const mergedLangs =
+      Array.isArray(app.languagesKnown) && app.languagesKnown.length > 0
+        ? app.languagesKnown
+        : Array.isArray(app.languages)
+          ? app.languages
+          : null;
+    if (mergedLangs) {
+      merged.languages = mergedLangs;
+    }
+    if (Array.isArray(app.qualifications)) {
+      merged.qualifications = app.qualifications;
+      if (app.qualifications.length > 0 && (!merged.skills || merged.skills.length === 0)) {
+        merged.skills = app.qualifications as NannyExperienceSkill[];
+      }
+    }
+    if (Array.isArray(app.serviceAreas)) {
+      merged.serviceAreas = app.serviceAreas;
+    }
+    if (app.serviceRadiusKm !== undefined) {
+      merged.serviceRadiusKm = app.serviceRadiusKm;
+    }
+    if (typeof app.latitude === 'number' && Number.isFinite(app.latitude)) {
+      merged.latitude = app.latitude;
+    }
+    if (typeof app.longitude === 'number' && Number.isFinite(app.longitude)) {
+      merged.longitude = app.longitude;
+    }
+    if (app.bio !== undefined && app.bio !== null) {
+      merged.bio = app.bio;
+    }
+    if (app.informationAccuracyAccepted !== undefined) {
+      merged.informationAccuracyAccepted = Boolean(app.informationAccuracyAccepted);
+    }
+
+    if (Array.isArray(app.workArrangements)) merged.workArrangements = app.workArrangements;
+    if (app.hourlyRate !== undefined) merged.hourlyRate = app.hourlyRate;
+    if (app.eightHourRate !== undefined) merged.eightHourRate = app.eightHourRate;
+    if (app.dailyRate !== undefined) merged.dailyRate = app.dailyRate;
+    if (app.twelveHourRate !== undefined) merged.twelveHourRate = app.twelveHourRate;
+    if (app.weeklyRate !== undefined) merged.weeklyRate = app.weeklyRate;
+    if (app.expectedMonthlySalary !== undefined) {
+      merged.expectedMonthlySalary = app.expectedMonthlySalary;
+    }
+    if (app.dayShiftMonthlySalary !== undefined) {
+      merged.dayShiftMonthlySalary = app.dayShiftMonthlySalary;
+    }
+    if (app.nightShiftRate !== undefined) merged.nightShiftRate = app.nightShiftRate;
+    if (app.nightShiftMonthlySalary !== undefined) {
+      merged.nightShiftMonthlySalary = app.nightShiftMonthlySalary;
+    }
+    if (app.liveInMonthlySalary !== undefined) merged.liveInMonthlySalary = app.liveInMonthlySalary;
+    if (app.minimumExpectedSalary !== undefined) {
+      merged.minimumExpectedSalary = app.minimumExpectedSalary
+        ? Number(app.minimumExpectedSalary)
+        : undefined;
+    }
+    if (app.salaryNegotiable !== undefined) merged.salaryNegotiable = app.salaryNegotiable;
+    if (app.salaryUpdatedAt !== undefined) merged.salaryUpdatedAt = app.salaryUpdatedAt;
+    if (app.arrangementSchedules !== undefined) {
+      merged.arrangementSchedules = app.arrangementSchedules;
+    }
+
+    if (app.availabilitySchedule) {
+      const normalizedTimings = Array.isArray(app.availabilitySchedule.timings)
+        ? app.availabilitySchedule.timings.filter(Boolean).join(', ')
+        : app.availabilitySchedule.timings;
+      merged.availabilitySchedule = {
+        days: app.availabilitySchedule.days,
+        timings: normalizedTimings,
+        summary: app.availabilitySchedule.summary,
+      };
+      if (Array.isArray(app.availabilitySchedule.days) && app.availabilitySchedule.days.length > 0) {
+        const mappedDays = app.availabilitySchedule.days
+          .map(normalizeWeekdayShort)
+          .filter((d): d is DayKey => d !== null);
+        if (mappedDays.length > 0) {
+          merged.workingHours = {
+            ...merged.workingHours,
+            activeDays: mappedDays,
+          };
+        }
+      }
+    }
+    if (typeof app.isAvailableForBooking === 'boolean') {
+      merged.isAvailableForBooking = app.isAvailableForBooking;
+      merged.isOnline = app.isAvailableForBooking;
+    }
+
+    // Profile photo object or string
+    const rawProfilePhoto =
+      app.profilePhoto ?? extractDocFromBackend(app, 'profilePhoto', 'profile_photo');
+    if (rawProfilePhoto && typeof rawProfilePhoto === 'object') {
+      const pp = rawProfilePhoto as BackendApplicationDocument;
+      const resolvedUrl = pp.dataUrl || pp.fileUrl || pp.url;
+      if (resolvedUrl) {
+        merged.photoUri = resolvedUrl;
+      }
+      const photoMeta: ProfilePhotoMeta = {
+        documentId: pp.documentId ?? pp.id,
+        name: pp.name ?? pp.fileName,
+        mimeType: pp.mimeType,
+        dataUrl: pp.dataUrl ?? pp.fileUrl ?? pp.url,
+        uploadedAt: pp.uploadedAt,
+        reviewStatus: pp.reviewStatus,
+        reviewNote: pp.reviewNote ?? null,
+        reviewedByName: pp.reviewedByName ?? null,
+        reviewedAt: pp.reviewedAt ?? null,
+      };
+      merged.profilePhotoMeta = photoMeta;
+      const reviewStatusUpper = (pp.reviewStatus || '').toUpperCase();
+      if (reviewStatusUpper === 'APPROVED' || reviewStatusUpper === 'VERIFIED') {
+        merged.photoApprovalStatus = 'APPROVED';
+      } else if (reviewStatusUpper === 'REJECTED') {
+        merged.photoApprovalStatus = 'REJECTED';
+        merged.photoRejectionReason = pp.reviewNote || undefined;
+      } else if (reviewStatusUpper) {
+        merged.photoApprovalStatus = 'PENDING';
+      }
+    } else if (typeof rawProfilePhoto === 'string' && rawProfilePhoto) {
+      merged.photoUri = rawProfilePhoto;
+    } else if (app.photoUrl || app.photoUri) {
+      merged.photoUri = app.photoUrl || app.photoUri;
+    }
+
+    // KYC Documents (supports camelCase, snake_case, and array shapes)
+    const profilePhotoDoc = toKycDocumentRecord('profile_photo', rawProfilePhoto ?? null);
+    const policeDoc = toKycDocumentRecord(
+      'police_verification',
+      extractDocFromBackend(app, 'policeVerification', 'police_verification'),
+    );
+    const medicalDoc = toKycDocumentRecord(
+      'medical_fitness',
+      extractDocFromBackend(app, 'medicalFitness', 'medical_fitness'),
+    );
+    const identityDoc = toKycDocumentRecord(
+      'identity_proof',
+      extractDocFromBackend(app, 'identityProof', 'identity_proof'),
+    );
+    const addressDoc = toKycDocumentRecord(
+      'address_proof',
+      extractDocFromBackend(app, 'addressProof', 'address_proof'),
+    );
+    const expDoc = toKycDocumentRecord(
+      'experience_certificate',
+      extractDocFromBackend(app, 'experienceCertificate', 'experience_certificate'),
+    );
+    merged.kycDocuments = {
+      profilePhoto: profilePhotoDoc ?? merged.kycDocuments?.profilePhoto ?? null,
+      policeVerification: policeDoc ?? merged.kycDocuments?.policeVerification ?? null,
+      medicalFitness: medicalDoc ?? merged.kycDocuments?.medicalFitness ?? null,
+      identityProof: identityDoc ?? merged.kycDocuments?.identityProof ?? null,
+      addressProof: addressDoc ?? merged.kycDocuments?.addressProof ?? null,
+      experienceCertificate: expDoc ?? merged.kycDocuments?.experienceCertificate ?? null,
+    };
+    if (!merged.photoUri && (profilePhotoDoc?.dataUrl || profilePhotoDoc?.fileUrl)) {
+      merged.photoUri = profilePhotoDoc.dataUrl || profilePhotoDoc.fileUrl;
+    }
+    if (profilePhotoDoc) {
+      merged.verification.verificationPhoto = {
+        ...merged.verification.verificationPhoto,
+        status: mapDocReviewToChecklistStatus(profilePhotoDoc.reviewStatus),
+        photoUrl: profilePhotoDoc.dataUrl || profilePhotoDoc.fileUrl,
+        fileName: profilePhotoDoc.name || profilePhotoDoc.fileName,
+        mimeType: profilePhotoDoc.mimeType,
+        uploadedAt: profilePhotoDoc.uploadedAt,
+        reviewerNote:
+          profilePhotoDoc.reviewNote ||
+          merged.verification.verificationPhoto?.reviewerNote,
+      };
+    }
+
+    if (identityDoc) {
+      merged.verification.identityProof = {
+        ...merged.verification.identityProof,
+        status: mapDocReviewToChecklistStatus(identityDoc.reviewStatus),
+        hasFront: true,
+        frontPreviewLabel:
+          identityDoc.name ||
+          merged.verification.identityProof.frontPreviewLabel,
+        reviewerNote:
+          identityDoc.reviewNote ||
+          merged.verification.identityProof.reviewerNote,
+      };
+    }
+    if (addressDoc) {
+      merged.verification.addressProof = {
+        ...merged.verification.addressProof,
+        status: mapDocReviewToChecklistStatus(addressDoc.reviewStatus),
+        hasFront: true,
+        frontPreviewLabel:
+          addressDoc.name ||
+          merged.verification.addressProof.frontPreviewLabel,
+        reviewerNote:
+          addressDoc.reviewNote ||
+          merged.verification.addressProof.reviewerNote,
+      };
+    }
+    if (medicalDoc) {
+      merged.verification.fitnessVerification = {
+        ...merged.verification.fitnessVerification,
+        status: mapDocReviewToChecklistStatus(medicalDoc.reviewStatus),
+        hasFitnessNote: true,
+        generalFitnessDeclared: true,
+        immunizationReady: true,
+        fitnessDocName:
+          medicalDoc.name ||
+          merged.verification.fitnessVerification.fitnessDocName,
+        fitnessDocUrl: medicalDoc.fileUrl || medicalDoc.dataUrl,
+        fitnessDocMimeType: medicalDoc.mimeType,
+        reviewerNote:
+          medicalDoc.reviewNote ||
+          merged.verification.fitnessVerification.reviewerNote,
+      };
+    }
+
+    if (app.policeConsentAccepted !== undefined) {
+      merged.policeConsentAccepted = app.policeConsentAccepted;
+      if (
+        app.policeConsentAccepted &&
+        merged.verification.backgroundConsent.status === 'NOT_STARTED'
+      ) {
+        merged.verification.backgroundConsent = {
+          ...merged.verification.backgroundConsent,
+          status: 'SUBMITTED',
+          consentSubmitted: true,
+        };
+      }
+    }
+    if (Array.isArray(app.referenceContacts)) {
+      merged.referenceContacts = app.referenceContacts;
+      if (
+        app.referenceContacts.length > 0 &&
+        merged.verification.employerReferences.status === 'NOT_STARTED'
+      ) {
+        merged.verification.employerReferences = {
+          ...merged.verification.employerReferences,
+          status: 'SUBMITTED',
+          notApplicable: false,
+          items: app.referenceContacts.map((r, idx) => ({
+            id: `ref-backend-${idx}`,
+            contactName: r.name || 'Reference',
+            familyOrRole: r.relation || r.role || 'Family Employer',
+            durationText: 'Verified contact',
+            phone: r.phone || '',
+            city: r.city || merged.city || 'Bengaluru',
+          })),
+        };
+      }
+    }
+    if (app.screeningSummary !== undefined) {
+      merged.screeningSummary = app.screeningSummary;
+      const summary = app.screeningSummary as Record<string, unknown> | null;
+      if (summary) {
+        if (
+          summary.referencesNotApplicable === true &&
+          merged.verification.employerReferences.status === 'NOT_STARTED'
+        ) {
+          merged.verification.employerReferences = {
+            ...merged.verification.employerReferences,
+            status: 'NOT_APPLICABLE',
+            notApplicable: true,
+          };
+        }
+        if (
+          (summary.fitnessDeclared === true || summary.generalFitnessDeclared === true) &&
+          merged.verification.fitnessVerification.status === 'NOT_STARTED'
+        ) {
+          merged.verification.fitnessVerification = {
+            ...merged.verification.fitnessVerification,
+            status: 'SUBMITTED',
+            generalFitnessDeclared: true,
+            immunizationReady: true,
+          };
+        }
+      }
+    }
+    if (app.status !== undefined) merged.applicationStatus = app.status;
+    if (app.adminNote !== undefined) merged.adminNote = app.adminNote;
+    if (app.submittedAt !== undefined) merged.submittedAt = app.submittedAt;
+    if (app.verifiedAt !== undefined) merged.verifiedAt = app.verifiedAt;
+    if (app.createdAt !== undefined) merged.createdAt = app.createdAt;
+    if (app.updatedAt !== undefined) merged.updatedAt = app.updatedAt;
+
+    const mappedAppStatus = mapApplicationStatus(app.status);
+    const isExplicitDraft =
+      mappedAppStatus === 'draft' ||
+      (mappedAppStatus === 'incomplete' &&
+        !app.submittedAt &&
+        !app.verifiedAt &&
+        !app.onboardingCompleted);
+
+    // Ensure profileSubmitted, eligibilityConfirmed & verification.overallState reflect actual backend docs/statuses
+    const hasUploadedDocs = Boolean(
+      identityDoc || addressDoc || medicalDoc || policeDoc || profilePhotoDoc,
+    );
+    const populatedOnServer = isApplicationProfilePopulated(app);
+    if (isExplicitDraft) {
+      merged.profileSubmitted = Boolean(app.profileSubmitted);
+    } else if (
+      (hasUploadedDocs || populatedOnServer || Boolean(app.submittedAt)) &&
+      !merged.profileSubmitted
+    ) {
+      merged.profileSubmitted = true;
+    }
+    if (
+      app.eligibilityConfirmed !== undefined ||
+      app.informationAccuracyAccepted !== undefined ||
+      (!isExplicitDraft && populatedOnServer)
+    ) {
+      merged.eligibilityConfirmed = Boolean(
+        app.eligibilityConfirmed ??
+          (app.informationAccuracyAccepted ||
+            (!isExplicitDraft && populatedOnServer) ||
+            merged.eligibilityConfirmed),
+      );
+    }
+    if (merged.profileSubmitted) {
+      merged.profileCompletionPct = 100;
+    }
+
+    const readyItemsCount = [
+      merged.verification.identityProof.status,
+      merged.verification.addressProof.status,
+      merged.verification.employerReferences.status,
+      merged.verification.backgroundConsent.status,
+      merged.verification.fitnessVerification.status,
+    ].filter(
+      s =>
+        s === 'VERIFIED' ||
+        s === 'SUBMITTED' ||
+        s === 'UNDER_REVIEW' ||
+        s === 'NOT_APPLICABLE',
+    ).length;
+
+    const rejectedDocChecks: Array<{
+      itemKey: 'identity' | 'address' | 'fitness' | 'police' | 'verificationPhoto';
+      doc: KycDocumentRecord | null;
+      label: string;
+    }> = [
+      { itemKey: 'identity', doc: identityDoc, label: 'Identity Proof' },
+      { itemKey: 'address', doc: addressDoc, label: 'Address Proof' },
+      { itemKey: 'fitness', doc: medicalDoc, label: 'Medical Fitness' },
+      { itemKey: 'police', doc: policeDoc, label: 'Police Verification' },
+      { itemKey: 'verificationPhoto', doc: profilePhotoDoc, label: 'Profile Photo' },
+    ];
+    const firstRejectedDoc = rejectedDocChecks.find(entry => {
+      const st = (entry.doc?.reviewStatus || '').trim().toUpperCase();
+      return (
+        st === 'REJECTED' ||
+        st === 'DECLINED' ||
+        st === 'ACTION_REQUIRED' ||
+        st === 'CORRECTION_NEEDED' ||
+        st === 'CHANGES_REQUESTED'
+      );
+    });
+
+    if (mappedAppStatus === 'verified') {
+      merged.verification.overallState = 'APPROVED';
+      merged.verification.statusHeadline = 'Verified & Approved';
+    } else if (mappedAppStatus === 'rejected') {
+      merged.verification.overallState = 'REJECTED';
+      merged.verification.statusHeadline = 'Verification Not Approved';
+      merged.verification.rejectionReason =
+        app.adminNote || firstRejectedDoc?.doc?.reviewNote || merged.verification.rejectionReason;
+    } else if (mappedAppStatus === 'correction_needed' || firstRejectedDoc) {
+      merged.verification.overallState = 'ADDITIONAL_INFO_REQUIRED';
+      merged.verification.statusHeadline = 'Correction Needed';
+      merged.verification.statusMessage =
+        firstRejectedDoc?.doc?.reviewNote ||
+        app.adminNote ||
+        `${firstRejectedDoc?.label || 'One or more documents'} need to be corrected and re-uploaded.`;
+      merged.verification.actionRequiredReason =
+        firstRejectedDoc?.doc?.reviewNote ||
+        app.adminNote ||
+        `Please upload a clearer ${firstRejectedDoc?.label || 'document'}.`;
+      if (firstRejectedDoc) {
+        merged.verification.actionRequiredItemKey = firstRejectedDoc.itemKey;
+      }
+    } else if (
+      !isExplicitDraft &&
+      ((merged.profileSubmitted &&
+        (readyItemsCount >= 5 || Boolean(app.submittedAt) || Boolean(app.kycCompleted))) ||
+        mappedAppStatus === 'pending' ||
+        ['submitted', 'under_review'].includes((app.status || '').toLowerCase()))
+    ) {
+      merged.verification.overallState = 'UNDER_REVIEW';
+      merged.verification.statusHeadline = 'Documents Submitted';
+      merged.verification.statusMessage =
+        'Your documents have been submitted successfully. Our admin team is reviewing your profile.';
+    } else if (
+      readyItemsCount > 0 ||
+      Boolean(policeDoc)
+    ) {
+      if (merged.verification.overallState === 'NOT_STARTED') {
+        merged.verification.overallState = 'IN_PROGRESS';
+        merged.verification.statusHeadline = 'Verification In Progress';
+        merged.verification.statusMessage =
+          'Finish any remaining checklist items and tap Submit for Review.';
+      }
+    }
+  }
+
+  const backendReqs = app?.profileChangeRequests ?? me?.profileChangeRequests;
+  if (Array.isArray(backendReqs)) {
+    merged.profileChangeRequests = backendReqs;
+  }
+
+  return merged;
 }
 
 function getDevicePlatform(): 'ios' | 'android' {
@@ -353,19 +1354,32 @@ function getDevicePlatform(): 'ios' | 'android' {
 function mapApplicationStatus(
   rawStatus?: string | null,
 ): BackendApplicationStatus {
-  const normalized = (rawStatus || '').toLowerCase();
+  const normalized = (rawStatus || '').trim().toLowerCase();
   if (normalized === 'verified' || normalized === 'approved') {
     return 'verified';
   }
   if (
+    normalized === 'correction_needed' ||
+    normalized === 'changes_requested' ||
+    normalized === 'action_required'
+  ) {
+    return 'correction_needed';
+  }
+  if (
     normalized === 'pending' ||
     normalized === 'submitted' ||
-    normalized === 'under_review'
+    normalized === 'under_review' ||
+    normalized === 'in_review' ||
+    normalized === 'awaiting_approval' ||
+    normalized === 'pending_approval'
   ) {
     return 'pending';
   }
-  if (normalized === 'rejected') {
+  if (normalized === 'rejected' || normalized === 'declined') {
     return 'rejected';
+  }
+  if (normalized === 'draft') {
+    return 'draft';
   }
   return 'incomplete';
 }
@@ -376,18 +1390,30 @@ function buildFallbackPartnerProfile(
     name?: string;
     city?: string;
     locality?: string;
+    photoUri?: string;
     applicationStatus?: BackendApplicationStatus;
+    hasSubmittedProfile?: boolean;
   },
 ): PartnerProfile {
   const appStatus = overrides?.applicationStatus ?? 'incomplete';
+  const isDraftStatus = appStatus === 'draft' || appStatus === 'incomplete';
+  const isSubmitted =
+    !isDraftStatus &&
+    (appStatus === 'verified' ||
+      appStatus === 'rejected' ||
+      appStatus === 'correction_needed' ||
+      appStatus === 'pending' ||
+      Boolean(overrides?.hasSubmittedProfile));
   const verificationState =
     appStatus === 'verified'
       ? 'APPROVED'
-      : appStatus === 'pending'
-        ? 'UNDER_REVIEW'
-        : appStatus === 'rejected'
-          ? 'REJECTED'
-          : 'NOT_STARTED';
+      : appStatus === 'correction_needed'
+        ? 'ADDITIONAL_INFO_REQUIRED'
+        : appStatus === 'pending' && isSubmitted
+          ? 'UNDER_REVIEW'
+          : appStatus === 'rejected'
+            ? 'REJECTED'
+            : 'NOT_STARTED';
 
   const resolvedCity =
     overrides?.city ||
@@ -409,8 +1435,9 @@ function buildFallbackPartnerProfile(
       session.user?.name ||
       'Appuge Partner',
     city: resolvedCity,
+    photoUri: overrides?.photoUri || DEMO_INCOMPLETE_PARTNER.photoUri,
     serviceAreas: resolvedLocality ? [resolvedLocality] : [],
-    profileSubmitted: appStatus === 'verified' || appStatus === 'pending',
+    profileSubmitted: isSubmitted,
     verification: {
       ...deepClone(DEMO_INCOMPLETE_PARTNER.verification),
       overallState: verificationState,
@@ -476,16 +1503,115 @@ function buildProfileFromDraft(
 /**
  * Live HTTP Gateway used whenever `PARTNER_ENV_CONFIG.apiBaseUrl` is configured.
  */
+function mergeLocalVerificationFallback(
+  hydrated: PartnerProfile,
+  savedLocal: PartnerProfile | null,
+): PartnerProfile {
+  if (!savedLocal) {
+    return hydrated;
+  }
+  const merged = deepClone(hydrated);
+  const serverStatus = mapApplicationStatus(merged.applicationStatus);
+  const isExplicitServerDraft =
+    serverStatus === 'draft' ||
+    (merged.applicationStatus !== undefined &&
+      serverStatus === 'incomplete' &&
+      !merged.submittedAt);
+
+  if (savedLocal.profileSubmitted && !isExplicitServerDraft) {
+    merged.profileSubmitted = true;
+  }
+  const v = merged.verification;
+  const lv = savedLocal.verification;
+  if (lv) {
+    if (v.identityProof.status === 'NOT_STARTED' && lv.identityProof.status !== 'NOT_STARTED') {
+      v.identityProof = { ...lv.identityProof };
+    }
+    if (v.addressProof.status === 'NOT_STARTED' && lv.addressProof.status !== 'NOT_STARTED') {
+      v.addressProof = { ...lv.addressProof };
+    }
+    if (v.employerReferences.status === 'NOT_STARTED' && lv.employerReferences.status !== 'NOT_STARTED') {
+      v.employerReferences = { ...lv.employerReferences };
+    }
+    if (v.backgroundConsent.status === 'NOT_STARTED' && lv.backgroundConsent.status !== 'NOT_STARTED') {
+      v.backgroundConsent = { ...lv.backgroundConsent };
+    }
+    if (v.fitnessVerification.status === 'NOT_STARTED' && lv.fitnessVerification.status !== 'NOT_STARTED') {
+      v.fitnessVerification = { ...lv.fitnessVerification };
+    }
+    if (
+      v.overallState === 'NOT_STARTED' &&
+      lv.overallState !== 'NOT_STARTED' &&
+      !isExplicitServerDraft &&
+      merged.applicationStatus !== 'rejected'
+    ) {
+      v.overallState = lv.overallState;
+      v.statusHeadline = lv.statusHeadline;
+      v.statusMessage = lv.statusMessage;
+      v.submittedAtLabel = lv.submittedAtLabel ?? v.submittedAtLabel;
+    }
+  }
+  const hasServerKycDocs = Boolean(
+    merged.kycDocuments &&
+      Object.values(merged.kycDocuments).some(Boolean),
+  );
+  if (savedLocal.kycDocuments && !hasServerKycDocs) {
+    merged.kycDocuments = {
+      profilePhoto: savedLocal.kycDocuments.profilePhoto ?? null,
+      policeVerification: savedLocal.kycDocuments.policeVerification ?? null,
+      medicalFitness: savedLocal.kycDocuments.medicalFitness ?? null,
+      identityProof: savedLocal.kycDocuments.identityProof ?? null,
+      addressProof: savedLocal.kycDocuments.addressProof ?? null,
+      experienceCertificate: savedLocal.kycDocuments.experienceCertificate ?? null,
+    };
+  }
+  return merged;
+}
+
+function extractArrayPayload<T>(raw: unknown): T[] {
+  if (Array.isArray(raw)) {
+    return raw as T[];
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    const candidate =
+      obj.items ??
+      obj.data ??
+      obj.bookings ??
+      obj.notifications ??
+      obj.results ??
+      obj.records;
+    if (Array.isArray(candidate)) {
+      return candidate as T[];
+    }
+  }
+  return [];
+}
+
 class HttpPartnerGateway implements PartnerBackendGateway {
-  private readonly http = new PartnerHttpClient();
   private readonly cachedProfilesById = new Map<string, PartnerProfile>();
 
-  public async requestOtp(phone: string): Promise<OtpRequestResult> {
+  private get http(): PartnerHttpClient {
+    return new PartnerHttpClient();
+  }
+
+  public clearCache(partnerId?: string): void {
+    if (partnerId) {
+      this.cachedProfilesById.delete(partnerId);
+    } else {
+      this.cachedProfilesById.clear();
+    }
+  }
+
+  public async requestOtp(
+    phone: string,
+    purpose: 'login' | 'register' = 'login',
+  ): Promise<OtpRequestResult> {
     const res = await this.http.request<BackendOtpRequestResponse>(
       LIVE_API_PATHS.partnerAuth.otpRequest,
       {
         method: 'POST',
-        body: { phone, role: 'partner' },
+        body: { phone, role: 'nanny', purpose },
       },
     );
 
@@ -501,16 +1627,23 @@ class HttpPartnerGateway implements PartnerBackendGateway {
   }
 
   public async verifyOtp(params: VerifyOtpParams): Promise<VerifyOtpResult> {
+    const resolvedPurpose =
+      params.purpose ?? (params.mode === 'signup' ? 'register' : 'login');
     const body: Record<string, unknown> = {
       phone: params.phone,
       otp: params.otp,
       challengeId: params.challengeId,
-      role: 'partner',
+      role: 'nanny',
+      purpose: resolvedPurpose,
     };
 
     if (params.mode === 'signup') {
       if (params.name?.trim()) {
         body.name = params.name.trim();
+        body.fullName = params.name.trim();
+      }
+      if (params.email?.trim()) {
+        body.email = params.email.trim();
       }
       if (params.city?.trim()) {
         body.city = params.city.trim();
@@ -539,6 +1672,27 @@ class HttpPartnerGateway implements PartnerBackendGateway {
         session: res.session,
         isNewPartner: Boolean(res.isNewPartner),
         profile: res.profile ?? null,
+      };
+    }
+
+    if (!res.token && res.phoneVerificationToken) {
+      const pendingSession: PartnerSession = {
+        accessToken: '',
+        refreshToken: '',
+        partnerId: res.user?.id || `pending-${Date.now()}`,
+        phone: res.user?.phone || params.phone,
+        role: 'PARTNER_NANNY',
+        mode: 'LIVE',
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        isNewUser: true,
+        user: res.user,
+      };
+      return {
+        session: pendingSession,
+        isNewPartner: true,
+        profile: null,
+        applicationStatus: 'incomplete',
+        phoneVerificationToken: res.phoneVerificationToken,
       };
     }
 
@@ -588,22 +1742,564 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       isNewPartner,
       profile: meState.profile,
       applicationStatus: meState.applicationStatus,
+      phoneVerificationToken: res.phoneVerificationToken,
     };
+  }
+
+  public async registerPartner(
+    params: RegisterPartnerParams,
+  ): Promise<{ registered: boolean; session?: PartnerSession }> {
+    const MAX_PER_FILE = 5 * 1024 * 1024;
+    const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+    let totalBytes = 0;
+
+    if (params.files) {
+      for (const [fieldName, asset] of Object.entries(params.files)) {
+        if (asset?.fileSize && asset.fileSize > MAX_PER_FILE) {
+          throw new PartnerApiError(
+            'VALIDATION_ERROR',
+            `${fieldName} exceeds the 5 MB per-file limit.`,
+          );
+        }
+        if (asset?.fileSize) {
+          totalBytes += asset.fileSize;
+        }
+      }
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        throw new PartnerApiError(
+          'VALIDATION_ERROR',
+          'Combined registration documents must be under 30 MB.',
+        );
+      }
+    }
+
+    const applicationPayload: Record<string, unknown> = {
+      fullName: params.fullName.trim(),
+      phone: params.phone.trim(),
+      address: params.address.trim(),
+      ...(params.email?.trim() ? { email: params.email.trim() } : {}),
+      ...(params.city?.trim() ? { city: params.city.trim() } : {}),
+      ...(params.locality?.trim() ? { locality: params.locality.trim() } : {}),
+      ...(params.pincode?.trim() ? { pincode: params.pincode.trim() } : {}),
+      ...(params.dateOfBirth?.trim()
+        ? { dateOfBirth: params.dateOfBirth.trim() }
+        : {}),
+      ...(params.preferredLanguage?.trim()
+        ? { preferredLanguage: params.preferredLanguage.trim() }
+        : {}),
+      ...(params.emergencyContact
+        ? { emergencyContact: params.emergencyContact }
+        : {}),
+      ...(typeof params.experienceYears === 'number'
+        ? { experienceYears: params.experienceYears }
+        : {}),
+      ...(params.bio?.trim() ? { bio: params.bio.trim() } : {}),
+      ...(params.careTypes?.length ? { careTypes: params.careTypes } : {}),
+      ...(params.ageGroups?.length ? { ageGroups: params.ageGroups } : {}),
+      ...(params.languages?.length ? { languages: params.languages } : {}),
+      ...(params.qualifications?.length
+        ? { qualifications: params.qualifications }
+        : {}),
+      ...(params.serviceAreas?.length
+        ? { serviceAreas: params.serviceAreas }
+        : {}),
+      informationAccuracyAccepted: params.informationAccuracyAccepted ?? true,
+      policeConsentAccepted: params.policeConsentAccepted ?? true,
+    };
+
+    const formData = new FormData();
+    formData.append('application', JSON.stringify(applicationPayload));
+    formData.append('fullName', params.fullName.trim());
+    formData.append('phone', params.phone.trim());
+    formData.append('address', params.address.trim());
+    if (params.phoneVerificationToken) {
+      formData.append('phoneVerificationToken', params.phoneVerificationToken);
+    }
+    if (params.password) {
+      formData.append('password', params.password);
+    }
+    if (params.googleSignupToken) {
+      formData.append('googleSignupToken', params.googleSignupToken);
+    }
+    if (params.email?.trim()) formData.append('email', params.email.trim());
+
+    if (params.files) {
+      const fileEntries = Object.entries(params.files) as Array<
+        [string, { uri: string; fileName?: string; type?: string } | undefined]
+      >;
+      for (const [fieldName, asset] of fileEntries) {
+        if (asset?.uri) {
+          formData.append(fieldName, {
+            uri: asset.uri,
+            name: asset.fileName || `${fieldName}.jpg`,
+            type: asset.type || 'image/jpeg',
+          } as unknown as Blob);
+        }
+      }
+    }
+
+    const res = await this.http.uploadFormData<{
+      success?: boolean;
+      token?: string;
+      accessToken?: string;
+      refreshToken?: string;
+      user?: BackendOtpVerifyResponse['user'];
+      session?: PartnerSession;
+    }>(LIVE_API_PATHS.partnerAuth.register, formData);
+
+    const token = res.token || res.accessToken || res.session?.accessToken;
+    const resolvedUser = res.user || res.session?.user;
+    if (token && resolvedUser) {
+      return {
+        registered: true,
+        session: {
+          accessToken: token,
+          refreshToken: res.refreshToken || res.session?.refreshToken || '',
+          partnerId: resolvedUser.id,
+          phone: resolvedUser.phone || params.phone,
+          role: 'PARTNER_NANNY',
+          mode: 'LIVE',
+          expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+          isOnboardingToken: true,
+          user: resolvedUser,
+        },
+      };
+    }
+    return { registered: true };
+  }
+
+  public async registerDraftAccount(params: RegisterDraftAccountParams): Promise<{
+    registered: boolean;
+    session: PartnerSession;
+    applicationStatus: BackendApplicationStatus;
+  }> {
+    const body: Record<string, unknown> = {
+      fullName: params.fullName.trim(),
+      email: params.email.trim(),
+      phone: params.phone.trim(),
+      phoneVerificationToken: params.phoneVerificationToken,
+      submitApplication: params.submitApplication ?? false,
+    };
+    if (params.password) {
+      body.password = params.password;
+    }
+    if (params.googleSignupToken) {
+      body.googleSignupToken = params.googleSignupToken;
+    }
+
+    const res = await this.http.request<{
+      success?: boolean;
+      token?: string;
+      accessToken?: string;
+      refreshToken?: string;
+      applicationStatus?: string;
+      application?: { status?: string };
+      user?: BackendOtpVerifyResponse['user'];
+      session?: PartnerSession;
+    }>(LIVE_API_PATHS.partnerAuth.register, {
+      method: 'POST',
+      body,
+    });
+
+    const token = res.token || res.accessToken || res.session?.accessToken;
+    const resolvedUser = res.user || res.session?.user;
+    if (!token) {
+      throw new PartnerApiError(
+        'SERVER_ERROR',
+        'Draft account creation did not return an onboarding token.',
+      );
+    }
+
+    const mappedStatus = mapApplicationStatus(
+      res.applicationStatus || res.application?.status || 'draft',
+    );
+    const session: PartnerSession = {
+      accessToken: token,
+      refreshToken: res.refreshToken || res.session?.refreshToken || '',
+      partnerId: resolvedUser?.id || res.session?.partnerId || `nanny-${Date.now()}`,
+      phone: resolvedUser?.phone || params.phone.trim(),
+      role: 'PARTNER_NANNY',
+      mode: 'LIVE',
+      expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+      isNewUser: true,
+      isOnboardingToken: mappedStatus !== 'verified',
+      user: resolvedUser
+        ? {
+            id: resolvedUser.id || '',
+            name: resolvedUser.name || params.fullName.trim(),
+            email: resolvedUser.email || params.email.trim(),
+            phone: resolvedUser.phone || params.phone.trim(),
+            role: resolvedUser.role || 'nanny',
+          }
+        : {
+            id: `nanny-${Date.now()}`,
+            name: params.fullName.trim(),
+            email: params.email.trim(),
+            phone: params.phone.trim(),
+            role: 'nanny',
+          },
+    };
+
+    return {
+      registered: true,
+      session,
+      applicationStatus: mappedStatus,
+    };
+  }
+
+  public async loginWithPassword(
+    phoneOrEmail: string,
+    password: string,
+  ): Promise<{
+    session: PartnerSession;
+    profile: PartnerProfile;
+    applicationStatus: BackendApplicationStatus;
+  }> {
+    const res = await this.http.request<{
+      token?: string;
+      accessToken?: string;
+      refreshToken?: string;
+      applicationStatus?: string;
+      application?: { status?: string };
+      user?: {
+        id?: string;
+        phone?: string;
+        email?: string;
+        fullName?: string;
+        name?: string;
+        role?: string;
+      };
+    }>(LIVE_API_PATHS.partnerAuth.login, {
+      method: 'POST',
+      body: { phoneOrEmail: phoneOrEmail.trim(), password },
+    });
+
+    const token = res.token || res.accessToken;
+    if (!token) {
+      throw new PartnerApiError(
+        'UNAUTHORIZED',
+        'Login failed: no access token returned.',
+        { status: 401 },
+      );
+    }
+
+    const baseSession: PartnerSession = {
+      partnerId: res.user?.id || `nanny-${Date.now()}`,
+      phone: res.user?.phone || phoneOrEmail.trim(),
+      accessToken: token,
+      refreshToken: res.refreshToken || '',
+      role: 'PARTNER_NANNY',
+      expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+      mode: 'LIVE',
+      user: res.user
+        ? {
+            id: res.user.id || '',
+            name: res.user.fullName || res.user.name,
+            email: res.user.email,
+            phone: res.user.phone,
+            role: res.user.role || 'nanny',
+          }
+        : undefined,
+    };
+
+    const meState = await this.fetchNannyMeBestEffort(baseSession);
+    const isVerified = meState.applicationStatus === 'verified';
+    return {
+      session: {
+        ...baseSession,
+        isOnboardingToken: !isVerified,
+      },
+      profile: meState.profile,
+      applicationStatus: meState.applicationStatus,
+    };
+  }
+
+  public async loginWithGoogleIdToken(
+    credential: string,
+    mode: 'login' | 'signup' = 'login',
+  ): Promise<
+    | {
+        needsRegistration: true;
+        googleSignupToken?: string;
+        name?: string;
+        email?: string;
+      }
+    | {
+        needsRegistration?: false;
+        session: PartnerSession;
+        profile: PartnerProfile;
+        applicationStatus: BackendApplicationStatus;
+      }
+  > {
+    const res = await this.http.request<{
+      token?: string;
+      accessToken?: string;
+      refreshToken?: string;
+      needsRegistration?: boolean;
+      googleSignupToken?: string;
+      user?: {
+        id?: string;
+        phone?: string;
+        fullName?: string;
+        name?: string;
+        email?: string;
+        role?: string;
+      };
+    }>(LIVE_API_PATHS.partnerAuth.googleIdToken, {
+      method: 'POST',
+      body: { credential, mode },
+    });
+
+    if (res.needsRegistration && !res.token && !res.accessToken) {
+      return {
+        needsRegistration: true,
+        googleSignupToken: res.googleSignupToken,
+        name: res.user?.fullName || res.user?.name,
+        email: res.user?.email,
+      };
+    }
+
+    const token = res.token || res.accessToken;
+    if (!token) {
+      throw new PartnerApiError(
+        'SERVER_ERROR',
+        'Google login failed: no access token returned.',
+      );
+    }
+
+    const baseSession: PartnerSession = {
+      partnerId: res.user?.id || `google-${Date.now()}`,
+      phone: res.user?.phone || '',
+      accessToken: token,
+      refreshToken: res.refreshToken || '',
+      role: 'PARTNER_NANNY',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      mode: 'LIVE',
+      user: res.user
+        ? {
+            id: res.user.id || '',
+            name: res.user.fullName || res.user.name,
+            email: res.user.email,
+            phone: res.user.phone,
+            role: res.user.role || 'nanny',
+          }
+        : undefined,
+    };
+
+    const meState = await this.fetchNannyMeBestEffort(baseSession);
+    const isVerified = meState.applicationStatus === 'verified';
+    return {
+      needsRegistration: false,
+      session: {
+        ...baseSession,
+        isOnboardingToken: !isVerified,
+      },
+      profile: meState.profile,
+      applicationStatus: meState.applicationStatus,
+    };
+  }
+
+  public async logoutSession(session: PartnerSession): Promise<void> {
+    if (!session.accessToken) {
+      return;
+    }
+    await this.http.request(LIVE_API_PATHS.partnerAuth.logout, {
+      method: 'POST',
+      token: session.accessToken,
+      timeoutMs: 2500,
+    });
+  }
+
+  public async saveWizardStepProfile(
+    session: PartnerSession,
+    payload: WizardProfileSavePayload,
+  ): Promise<PartnerProfile> {
+    // Strip pricing, work-arrangement rates, or isAvailableForBooking during draft onboarding
+    const {
+      hourlyRate: _hr,
+      eightHourRate: _ehr,
+      twelveHourRate: _thr,
+      dailyRate: _dr,
+      weeklyRate: _wr,
+      expectedMonthlySalary: _ems,
+      dayShiftMonthlySalary: _dsms,
+      nightShiftRate: _nsr,
+      nightShiftMonthlySalary: _nsms,
+      liveInMonthlySalary: _lims,
+      workArrangements: _wa,
+      arrangementSchedules: _as,
+      isAvailableForBooking: _ab,
+      ...safePayload
+    } = payload as WizardProfileSavePayload & Record<string, unknown>;
+
+    if (
+      (safePayload.latitude !== undefined && safePayload.longitude === undefined) ||
+      (safePayload.longitude !== undefined && safePayload.latitude === undefined)
+    ) {
+      delete safePayload.latitude;
+      delete safePayload.longitude;
+    }
+
+    const res = await this.http.request<Record<string, unknown>>(
+      LIVE_API_PATHS.nanny.me,
+      {
+        method: 'POST',
+        token: session.accessToken,
+        body: safePayload,
+      },
+    );
+
+    if (res && typeof res === 'object') {
+      if (res.success === false) {
+        throw new PartnerApiError(
+          'VALIDATION_ERROR',
+          extractErrorMessage(res) || 'Unable to save step details.',
+          {
+            fieldErrors:
+              res.fieldErrors && typeof res.fieldErrors === 'object'
+                ? (res.fieldErrors as Record<string, string>)
+                : undefined,
+          },
+        );
+      }
+      const ignored = Array.isArray(res.ignoredFields)
+        ? res.ignoredFields.filter(
+            (f): f is string => typeof f === 'string' && f.trim().length > 0,
+          )
+        : [];
+      if (ignored.length > 0) {
+        throw new PartnerApiError(
+          'VALIDATION_ERROR',
+          `Server did not accept fields: ${ignored.join(', ')}.`,
+          { ignoredFields: ignored },
+        );
+      }
+    }
+
+    // Mandatory verification: call GET /api/v1/nanny/me and update UI from server response
+    const meState = await this.fetchNannyMeBestEffort(session);
+    return deepClone(meState.profile);
+  }
+
+  public async uploadWizardKycDocument(
+    session: PartnerSession,
+    docType: BackendKycDocType,
+    pickedFile: {
+      uri: string;
+      fileName?: string;
+      type?: string;
+      fileSize?: number;
+    },
+    onProgress?: (progressPct: number) => void,
+  ): Promise<{
+    profile: PartnerProfile;
+    document: KycDocumentRecord | null;
+  }> {
+    await uploadKycDocument(session.accessToken, docType, pickedFile, onProgress);
+    const meState = await this.fetchNannyMeBestEffort(session);
+    const docMap: Record<BackendKycDocType, KycDocumentRecord | null | undefined> = {
+      profile_photo: meState.profile.kycDocuments?.profilePhoto,
+      police_verification: meState.profile.kycDocuments?.policeVerification,
+      medical_fitness: meState.profile.kycDocuments?.medicalFitness,
+      identity_proof: meState.profile.kycDocuments?.identityProof,
+      address_proof: meState.profile.kycDocuments?.addressProof,
+      experience_certificate: meState.profile.kycDocuments?.experienceCertificate,
+    };
+    return {
+      profile: deepClone(meState.profile),
+      document: docMap[docType] ? deepClone(docMap[docType]!) : null,
+    };
+  }
+
+  public async submitApplication(
+    session: PartnerSession,
+    payload: {
+      informationAccuracyAccepted: boolean;
+      policeConsentAccepted: boolean;
+    },
+  ): Promise<PartnerProfile> {
+    if (!payload.informationAccuracyAccepted || !payload.policeConsentAccepted) {
+      throw new PartnerApiError(
+        'VALIDATION_ERROR',
+        'Please confirm both information accuracy and police verification consent.',
+      );
+    }
+    const res = await this.http.request<Record<string, unknown>>(
+      LIVE_API_PATHS.nanny.applicationSubmit,
+      {
+        method: 'POST',
+        token: session.accessToken,
+        body: {
+          informationAccuracyAccepted: true,
+          policeConsentAccepted: true,
+        },
+      },
+    );
+    if (res && typeof res === 'object' && res.success === false) {
+      throw new PartnerApiError(
+        'VALIDATION_ERROR',
+        extractErrorMessage(res) || 'Unable to submit application for review.',
+      );
+    }
+    const meState = await this.fetchNannyMeBestEffort(session);
+    return deepClone(meState.profile);
+  }
+
+  public async registerPushToken(
+    session: PartnerSession,
+    pushToken: string,
+  ): Promise<void> {
+    const cleanToken = pushToken.trim();
+    if (!cleanToken || !session.accessToken) {
+      return;
+    }
+    const deviceId = await localPreferenceStorage.getOrCreateStableDeviceId();
+    await this.http.request(LIVE_API_PATHS.nannyAuth.pushTokens, {
+      method: 'POST',
+      token: session.accessToken,
+      body: {
+        pushToken: cleanToken,
+        platform: getDevicePlatform(),
+        provider: 'fcm',
+        deviceId,
+        appVersion: APP_VERSION,
+      },
+    });
+  }
+
+  public async markNotificationRead(
+    session: PartnerSession,
+    notificationId: string,
+  ): Promise<void> {
+    await this.http.request(LIVE_API_PATHS.notifications.markRead(notificationId), {
+      method: 'PUT',
+      token: session.accessToken,
+    });
+  }
+
+  public async markAllNotificationsRead(session: PartnerSession): Promise<void> {
+    await this.http.request(LIVE_API_PATHS.notifications.readAll, {
+      method: 'PUT',
+      token: session.accessToken,
+    });
   }
 
   private async registerPushTokenBestEffort(
     session: PartnerSession,
   ): Promise<void> {
     try {
-      await this.http.request(LIVE_API_PATHS.nannyAuth.pushTokens, {
-        method: 'POST',
-        token: session.accessToken,
-        body: {
-          platform: getDevicePlatform(),
-          token: `device-${session.partnerId}`,
-          app: 'AppugeNannyPartner',
-        },
-      });
+      let realToken = '';
+      try {
+        const messagingModule = require('@react-native-firebase/messaging');
+        const msgInstance = messagingModule.getMessaging();
+        realToken = (await messagingModule.getToken(msgInstance)) || '';
+      } catch {
+        // Skip registration when Firebase Messaging token is unavailable
+      }
+      if (!realToken.trim()) {
+        return;
+      }
+      await this.registerPushToken(session, realToken);
     } catch {
       // Push token registration is best-effort and must not block login
     }
@@ -616,11 +2312,30 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     profile: PartnerProfile;
     applicationStatus: BackendApplicationStatus;
   }> {
+    const [storedChangeRequests, savedLocalProfile] = await Promise.all([
+      localPreferenceStorage
+        .loadProfileChangeRequests(session.partnerId)
+        .catch(() => []),
+      localPreferenceStorage
+        .loadPartnerProfile(session.partnerId)
+        .catch(() => null),
+    ]);
+
     try {
-      const me = await this.http.request<BackendNannyMeResponse>(
+      const rawMe = await this.http.request<BackendNannyMeResponse>(
         LIVE_API_PATHS.nanny.me,
         { token: session.accessToken },
       );
+      const me = unwrapNannyMeResponse(rawMe);
+
+      if (__DEV__) {
+        console.log('[GET /api/v1/nanny/me] status:', {
+          hasApplication: Boolean(me?.application),
+          applicationStatus: me?.application?.status,
+          hasProfilePhoto: Boolean(me?.application?.profilePhoto),
+          accountActive: me?.account?.isActive,
+        });
+      }
 
       if (me?.profile) {
         const mapped = mapApplicationStatus(
@@ -631,38 +2346,94 @@ class HttpPartnerGateway implements PartnerBackendGateway {
                 ? 'pending'
                 : 'incomplete'),
         );
-        return { profile: me.profile, applicationStatus: mapped };
+        const hydrated = mergeLocalVerificationFallback(
+          hydratePartnerProfileFromBackend(me.profile, me),
+          savedLocalProfile,
+        );
+        if (
+          storedChangeRequests.length > 0 &&
+          (!hydrated.profileChangeRequests ||
+            hydrated.profileChangeRequests.length === 0)
+        ) {
+          hydrated.profileChangeRequests = storedChangeRequests;
+        }
+        this.cachedProfilesById.set(session.partnerId, hydrated);
+        await localPreferenceStorage.savePartnerProfile(hydrated).catch(() => {});
+        return { profile: hydrated, applicationStatus: mapped };
       }
 
       const appStatus = mapApplicationStatus(me?.application?.status);
-      const profile = buildFallbackPartnerProfile(session, {
-        name: me?.application?.fullName || me?.user?.name || signupHints?.name,
+      const isDraftStatus =
+        appStatus === 'draft' ||
+        (appStatus === 'incomplete' &&
+          !me?.application?.submittedAt &&
+          !me?.application?.verifiedAt &&
+          !me?.application?.onboardingCompleted);
+      const hasSubmittedProfile = Boolean(
+        !isDraftStatus &&
+          (isApplicationProfilePopulated(me?.application) ||
+            savedLocalProfile?.profileSubmitted),
+      );
+      const pp = me?.application?.profilePhoto;
+      const resolvedPhoto =
+        me?.application?.photoUrl ||
+        me?.application?.photoUri ||
+        (typeof pp === 'string'
+          ? pp
+          : pp && typeof pp === 'object'
+            ? pp.dataUrl || pp.fileUrl || pp.url
+            : undefined);
+      const fallbackBase = buildFallbackPartnerProfile(session, {
+        name:
+          me?.application?.fullName ||
+          me?.account?.firstName ||
+          me?.user?.name ||
+          signupHints?.name,
         city: me?.application?.city || signupHints?.city,
         locality:
           me?.application?.locality ||
           me?.application?.serviceAreas?.[0] ||
           signupHints?.locality,
+        photoUri: resolvedPhoto,
         applicationStatus: appStatus,
+        hasSubmittedProfile,
       });
-      return { profile, applicationStatus: appStatus };
-    } catch {
+      const hydratedFallback = mergeLocalVerificationFallback(
+        hydratePartnerProfileFromBackend(fallbackBase, me),
+        savedLocalProfile,
+      );
+      if (
+        storedChangeRequests.length > 0 &&
+        (!hydratedFallback.profileChangeRequests ||
+          hydratedFallback.profileChangeRequests.length === 0)
+      ) {
+        hydratedFallback.profileChangeRequests = storedChangeRequests;
+      }
+      this.cachedProfilesById.set(session.partnerId, hydratedFallback);
+      await localPreferenceStorage.savePartnerProfile(hydratedFallback).catch(() => {});
+      return { profile: hydratedFallback, applicationStatus: appStatus };
+    } catch (err) {
+      if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
+        throw err;
+      }
       const fallback =
-        this.cachedProfilesById.get(session.partnerId) ||
-        buildFallbackPartnerProfile(session, {
-          name: signupHints?.name,
-          city: signupHints?.city,
-          locality: signupHints?.locality,
-          applicationStatus: 'incomplete',
-        });
-      return {
-        profile: fallback,
-        applicationStatus:
-          fallback.verification.overallState === 'APPROVED'
-            ? 'verified'
-            : fallback.verification.overallState === 'UNDER_REVIEW'
-              ? 'pending'
-              : 'incomplete',
-      };
+        this.cachedProfilesById.get(session.partnerId) || savedLocalProfile;
+      if (fallback) {
+        return {
+          profile: fallback,
+          applicationStatus:
+            fallback.verification.overallState === 'APPROVED'
+              ? 'verified'
+              : fallback.verification.overallState === 'ADDITIONAL_INFO_REQUIRED'
+                ? 'correction_needed'
+                : fallback.verification.overallState === 'UNDER_REVIEW'
+                  ? 'pending'
+                  : fallback.verification.overallState === 'REJECTED'
+                    ? 'rejected'
+                    : 'draft',
+        };
+      }
+      throw err;
     }
   }
 
@@ -682,23 +2453,94 @@ class HttpPartnerGateway implements PartnerBackendGateway {
         { token: session.accessToken },
       );
 
+      if (!data || !data.profile || !data.profile.id) {
+        throw new Error('Workspace snapshot missing profile');
+      }
+
       return {
         ...data,
-        enquiries: (data.enquiries || []).filter(isChildcareBooking),
-        upcomingSessions: (data.upcomingSessions || []).filter(isChildcareBooking),
+        enquiries: extractArrayPayload<CustomerEnquiry>(data.enquiries).filter(
+          isChildcareBooking,
+        ),
+        upcomingSessions: extractArrayPayload<UpcomingCareSession>(
+          data.upcomingSessions,
+        ).filter(isChildcareBooking),
+        managedBookings: extractArrayPayload<ManagedBooking>(data.managedBookings),
+        incidents: extractArrayPayload<NannyIncident>(data.incidents),
+        notifications: extractArrayPayload<PartnerNotification>(data.notifications),
       };
     } catch (err) {
       if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
         throw err;
       }
       const meState = await this.fetchNannyMeBestEffort(session);
+      const isApprovedPartner = meState.applicationStatus === 'verified';
+      const [rawBookings, rawNotifications, rawSupport] = await Promise.all([
+        isApprovedPartner
+          ? this.http
+              .request<unknown>(LIVE_API_PATHS.nanny.bookings, {
+                token: session.accessToken,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+        this.http
+          .request<unknown>(LIVE_API_PATHS.notifications.list, {
+            token: session.accessToken,
+          })
+          .catch(() => []),
+        isApprovedPartner
+          ? this.http
+              .request<unknown>(LIVE_API_PATHS.support.list, {
+                token: session.accessToken,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      const bookingsList = extractArrayPayload<any>(rawBookings);
+      const notificationsList = extractArrayPayload<PartnerNotification>(rawNotifications);
+      const supportList = extractArrayPayload<NannyIncident>(rawSupport);
+      const fallbackEnquiries: CustomerEnquiry[] = bookingsList.filter(
+        item =>
+          item &&
+          isChildcareBooking(item) &&
+          typeof item.careCategory === 'string' &&
+          typeof item.childAgeGroup === 'string' &&
+          (item.status === 'NEW' ||
+            item.status === 'INTERESTED' ||
+            item.status === 'RESPONDED' ||
+            item.status === 'CLOSED'),
+      );
+      const fallbackManagedBookings: ManagedBooking[] = bookingsList.filter(
+        item =>
+          item &&
+          typeof item.bookingReference === 'string' &&
+          typeof item.customerFirstName === 'string' &&
+          (item.status === 'UPCOMING' ||
+            item.status === 'ONGOING' ||
+            item.status === 'COMPLETED' ||
+            item.status === 'CANCELLED'),
+      );
+      const fallbackUpcomingSessions: UpcomingCareSession[] =
+        fallbackManagedBookings
+          .filter(item => item.status === 'UPCOMING')
+          .map(item => ({
+            id: item.id,
+            recordKind: 'CHILDCARE_BOOKING',
+            enquiryNumber: item.bookingReference,
+            title: item.serviceType,
+            dateTimeLabel: `${item.dateLabel} · ${item.timeLabel}`,
+            locality: item.serviceArea,
+            durationLabel: item.durationLabel,
+            childAgeGroup: item.childAgeGroup,
+            statusLabel: 'Upcoming',
+          }));
       return {
         profile: meState.profile,
-        enquiries: [],
-        upcomingSessions: [],
-        managedBookings: [],
-        incidents: [],
-        notifications: [],
+        enquiries: fallbackEnquiries,
+        upcomingSessions: fallbackUpcomingSessions,
+        managedBookings: fallbackManagedBookings,
+        incidents: supportList,
+        notifications: notificationsList,
         payments: {
           wallet: {
             nannyId: session.partnerId,
@@ -741,21 +2583,26 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     session: PartnerSession,
     draft: PartnerRegistrationDraft,
   ) {
+    const localSaved = await localPreferenceStorage
+      .loadPartnerProfile(session.partnerId)
+      .catch(() => null);
     const localSubmitted = buildProfileFromDraft(
       session,
       draft,
       true,
-      this.cachedProfilesById.get(session.partnerId),
+      this.cachedProfilesById.get(session.partnerId) || localSaved || undefined,
     );
     try {
       const res = await this.http.request<PartnerProfile | { profile?: PartnerProfile }>(
-        LIVE_API_PATHS.nanny.applications,
+        LIVE_API_PATHS.nanny.me,
         {
           method: 'POST',
           token: session.accessToken,
           body: {
             fullName: draft.fullName.trim(),
             phone: session.phone,
+            ...(session.user?.email ? { email: session.user.email } : {}),
+            address: draft.serviceAreas[0] || draft.city,
             city: draft.city,
             locality: draft.serviceAreas[0] || session.location?.locality || '',
             serviceAreas: draft.serviceAreas,
@@ -766,16 +2613,27 @@ class HttpPartnerGateway implements PartnerBackendGateway {
             experienceDuration: draft.experienceDuration,
             bio: draft.bio.trim(),
             eligibilityConfirmed: draft.eligibilityConfirmed,
+            informationAccuracyAccepted: true,
           },
         },
       );
-      const resolved =
+      const meState = await this.fetchNannyMeBestEffort(session);
+      const resolvedRaw =
         res && 'profile' in res && res.profile
           ? res.profile
           : res && 'id' in res
             ? (res as PartnerProfile)
-            : localSubmitted;
+            : {
+                ...localSubmitted,
+                ...meState.profile,
+                profileSubmitted: true,
+              };
+      const resolved = mergeLocalVerificationFallback(
+        resolvedRaw,
+        this.cachedProfilesById.get(session.partnerId) || localSaved,
+      );
       this.cachedProfilesById.set(session.partnerId, resolved);
+      await localPreferenceStorage.savePartnerProfile(resolved);
       return deepClone(resolved);
     } catch (err) {
       if (
@@ -797,49 +2655,324 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       uri: string;
       type?: string;
       fileName?: string;
-      documentType?: 'PROFILE_PHOTO' | 'VERIFICATION_PHOTO' | 'IDENTITY_PROOF' | 'ADDRESS_PROOF' | 'FITNESS_DOCUMENT';
+      documentType?:
+        | 'PROFILE_PHOTO'
+        | 'VERIFICATION_PHOTO'
+        | 'IDENTITY_PROOF'
+        | 'ADDRESS_PROOF'
+        | 'FITNESS_DOCUMENT'
+        | 'POLICE_VERIFICATION'
+        | 'EXPERIENCE_CERTIFICATE';
     },
   ): Promise<{ photoUrl: string }> {
-    const docTypeMap: Record<string, string> = {
+    const docTypeMap: Record<string, BackendKycDocType> = {
       PROFILE_PHOTO: 'profile_photo',
       VERIFICATION_PHOTO: 'profile_photo',
       IDENTITY_PROOF: 'identity_proof',
       ADDRESS_PROOF: 'address_proof',
       FITNESS_DOCUMENT: 'medical_fitness',
+      POLICE_VERIFICATION: 'police_verification',
+      EXPERIENCE_CERTIFICATE: 'experience_certificate',
+    };
+    const camelFieldMap: Record<BackendKycDocType, string> = {
+      profile_photo: 'profilePhoto',
+      identity_proof: 'identityProof',
+      address_proof: 'addressProof',
+      medical_fitness: 'medicalFitness',
+      police_verification: 'policeVerification',
+      experience_certificate: 'experienceCertificate',
     };
     const docType = docTypeMap[asset.documentType || 'PROFILE_PHOTO'] || 'profile_photo';
 
-    const formData = new FormData();
-    formData.append('docType', docType);
-    formData.append('file', {
-      uri: asset.uri,
-      type: asset.type || 'image/jpeg',
-      name: asset.fileName || `photo-${Date.now()}.jpg`,
-    } as unknown as Blob);
+    let res: KycUploadResponse | null = null;
+    try {
+      res = await uploadKycDocument(session.accessToken, docType, {
+        uri: asset.uri,
+        fileName: asset.fileName,
+        type: asset.type,
+      });
+    } catch (uploadErr) {
+      const isPendingRouteBlocked =
+        uploadErr instanceof PartnerApiError &&
+        (uploadErr.status === 403 || uploadErr.code === 'FORBIDDEN_ROLE');
+      if (!isPendingRouteBlocked) {
+        throw uploadErr;
+      }
+      // Scoped pending-review sessions resubmit documents via multipart POST /api/v1/nanny/me
+      const cached =
+        this.cachedProfilesById.get(session.partnerId) ||
+        (await localPreferenceStorage
+          .loadPartnerProfile(session.partnerId)
+          .catch(() => null));
+      const formData = new FormData();
+      formData.append(
+        'fullName',
+        cached?.fullName?.trim() || session.user?.name || 'Appuge Nanny Partner',
+      );
+      if (cached?.city) {
+        formData.append('city', cached.city);
+      }
+      formData.append(camelFieldMap[docType], {
+        uri: asset.uri,
+        name: asset.fileName || `${docType}.jpg`,
+        type: asset.type || 'image/jpeg',
+      } as unknown as Blob);
+      await this.http.uploadFormData<unknown>(LIVE_API_PATHS.nanny.me, formData, {
+        token: session.accessToken,
+      });
+    }
 
-    const res = await this.http.uploadFormData<{
-      url?: string;
-      photoUrl?: string;
-      photoUri?: string;
-      fileUrl?: string;
-    }>(LIVE_API_PATHS.nanny.kycUpload, formData, {
-      token: session.accessToken,
-    });
+    const meAfter = await this.fetchNannyMeBestEffort(session).catch(() => null);
+    const matchedRecord =
+      docType === 'profile_photo'
+        ? meAfter?.profile.kycDocuments?.profilePhoto
+        : docType === 'identity_proof'
+          ? meAfter?.profile.kycDocuments?.identityProof
+          : docType === 'address_proof'
+            ? meAfter?.profile.kycDocuments?.addressProof
+            : docType === 'medical_fitness'
+              ? meAfter?.profile.kycDocuments?.medicalFitness
+              : docType === 'police_verification'
+                ? meAfter?.profile.kycDocuments?.policeVerification
+                : meAfter?.profile.kycDocuments?.experienceCertificate;
 
     const photoUrl =
-      res.photoUrl || res.url || res.photoUri || res.fileUrl || asset.uri;
+      matchedRecord?.dataUrl ||
+      matchedRecord?.fileUrl ||
+      res?.document?.fileUrl ||
+      asset.uri;
+    await this.mutateAndPersistVerification(session, next => {
+      const docRecord: KycDocumentRecord = matchedRecord || {
+        documentId: res?.document?.id,
+        docType,
+        name: asset.fileName || docType,
+        fileName: asset.fileName || docType,
+        mimeType: res?.document?.mimeType || asset.type,
+        dataUrl: photoUrl,
+        fileUrl: photoUrl,
+        url: photoUrl,
+        uploadedAt: new Date().toISOString(),
+        reviewStatus: res?.document?.reviewStatus || 'PENDING',
+      };
+      next.kycDocuments = {
+        ...next.kycDocuments,
+        ...(docType === 'profile_photo' ? { profilePhoto: docRecord } : {}),
+        ...(docType === 'identity_proof' ? { identityProof: docRecord } : {}),
+        ...(docType === 'address_proof' ? { addressProof: docRecord } : {}),
+        ...(docType === 'medical_fitness' ? { medicalFitness: docRecord } : {}),
+        ...(docType === 'police_verification'
+          ? { policeVerification: docRecord }
+          : {}),
+        ...(docType === 'experience_certificate'
+          ? { experienceCertificate: docRecord }
+          : {}),
+      };
+      if (docType === 'profile_photo') {
+        next.photoUri = photoUrl;
+      }
+    }).catch(() => {});
+
     return { photoUrl };
+  }
+
+  private async validatePatchResponseAndRefresh(
+    session: PartnerSession,
+    res: unknown,
+    fallbackErr: string,
+  ): Promise<{
+    resObj: Record<string, unknown>;
+    profile: PartnerProfile;
+  }> {
+    const resObj =
+      res && typeof res === 'object' ? (res as Record<string, unknown>) : {};
+    if (resObj.success === false) {
+      throw new PartnerApiError(
+        'VALIDATION_ERROR',
+        extractErrorMessage(resObj) || fallbackErr,
+      );
+    }
+    const ignored = Array.isArray(resObj.ignoredFields)
+      ? resObj.ignoredFields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+      : [];
+    if (ignored.length > 0) {
+      throw new PartnerApiError(
+        'VALIDATION_ERROR',
+        `Unable to save unsupported fields: ${ignored.join(', ')}.`,
+      );
+    }
+
+    if (resObj.profile && typeof resObj.profile === 'object') {
+      const patchProfile = resObj.profile as PartnerProfile;
+      if (patchProfile.id) {
+        this.cachedProfilesById.set(session.partnerId, deepClone(patchProfile));
+        await localPreferenceStorage.savePartnerProfile(patchProfile).catch(() => {});
+      }
+    }
+
+    // Confirm persisted values via GET /api/v1/nanny/me (source of truth under application)
+    const meState = await this.fetchNannyMeBestEffort(session);
+    return { resObj, profile: deepClone(meState.profile) };
   }
 
   public async patchNannyProfile(
     session: PartnerSession,
     payload: Record<string, unknown>,
   ): Promise<PartnerProfile> {
-    return await this.http.request<PartnerProfile>(LIVE_API_PATHS.nanny.profile, {
+    const res = await this.http.request<unknown>(LIVE_API_PATHS.nanny.profile, {
       method: 'PATCH',
       token: session.accessToken,
       body: payload,
     });
+    const validated = await this.validatePatchResponseAndRefresh(
+      session,
+      res,
+      'Unable to save profile updates.',
+    );
+    return validated.profile;
+  }
+
+  public async submitProfileChangeRequest(
+    session: PartnerSession,
+    input: {
+      changes: Record<string, unknown>;
+      summaryItems: Array<{
+        fieldKey: string;
+        fieldLabel: string;
+        previousValue: string;
+        requestedValue: string;
+      }>;
+      reason: string;
+    },
+  ): Promise<{
+    profile: PartnerProfile;
+    request: ProfileChangeRequestItem;
+    appliedImmediately: boolean;
+  }> {
+    let appliedImmediately = false;
+    let backendRequestStatus: ProfileChangeRequestItem['status'] = 'PENDING';
+    let backendRequestId: string | undefined;
+
+    const rawRes = await this.http.request<Record<string, unknown>>(
+      LIVE_API_PATHS.nanny.profile,
+      {
+        method: 'PATCH',
+        token: session.accessToken,
+        body: {
+          ...input.changes,
+        },
+      },
+    );
+
+    const validated = await this.validatePatchResponseAndRefresh(
+      session,
+      rawRes,
+      'Unable to save profile changes.',
+    );
+    const res = validated.resObj;
+
+    if (res && typeof res === 'object') {
+      const pendingStatus =
+        typeof res.changeRequestStatus === 'string'
+          ? res.changeRequestStatus.toUpperCase()
+          : '';
+      if (pendingStatus === 'PENDING') {
+        backendRequestStatus = 'PENDING';
+        appliedImmediately = false;
+      } else if (res.pendingApproval === true) {
+        backendRequestStatus = 'PENDING';
+        appliedImmediately = false;
+      } else {
+        // Current PATCH /api/v1/nanny/profile updates the application record directly
+        // unless the backend returns an explicit pendingApproval workflow flag.
+        appliedImmediately = true;
+        backendRequestStatus = 'APPROVED';
+      }
+      if (typeof res.changeRequestId === 'string') {
+        backendRequestId = res.changeRequestId;
+      }
+    }
+
+    const requestItem: ProfileChangeRequestItem = {
+      id: backendRequestId || `CR-${Date.now().toString().slice(-6)}`,
+      fieldKey:
+        input.summaryItems.length === 1
+          ? input.summaryItems[0].fieldKey
+          : 'profile_update',
+      fieldLabel:
+        input.summaryItems.length === 1
+          ? input.summaryItems[0].fieldLabel
+          : `${input.summaryItems.length} profile fields`,
+      previousValue: input.summaryItems
+        .map(s => `${s.fieldLabel}: ${s.previousValue || 'Not set'}`)
+        .join(' | '),
+      requestedValue: input.summaryItems
+        .map(s => `${s.fieldLabel}: ${s.requestedValue || 'Not set'}`)
+        .join(' | '),
+      reason: input.reason,
+      status: backendRequestStatus,
+      submittedAt: new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      requestedPayload: input.changes,
+    };
+
+    const existingStored = await localPreferenceStorage
+      .loadProfileChangeRequests(session.partnerId)
+      .catch(() => []);
+    const nextStored = [requestItem, ...existingStored].slice(0, 25);
+    await localPreferenceStorage.saveProfileChangeRequests(
+      session.partnerId,
+      nextStored,
+    );
+
+    const meState = await this.fetchNannyMeBestEffort(session);
+    const refreshedProfile = deepClone(meState.profile);
+    if (
+      !refreshedProfile.profileChangeRequests ||
+      refreshedProfile.profileChangeRequests.length === 0
+    ) {
+      refreshedProfile.profileChangeRequests = nextStored;
+    }
+
+    return {
+      profile: refreshedProfile,
+      request: requestItem,
+      appliedImmediately,
+    };
+  }
+
+  private async mutateAndPersistVerification(
+    session: PartnerSession,
+    mutate: (next: PartnerProfile) => void,
+  ): Promise<PartnerProfile> {
+    const existing =
+      this.cachedProfilesById.get(session.partnerId) ||
+      (await localPreferenceStorage
+        .loadPartnerProfile(session.partnerId)
+        .catch(() => null)) ||
+      (await this.fetchNannyMeBestEffort(session)).profile;
+    const next = deepClone(existing);
+    mutate(next);
+    if (
+      next.verification.overallState === 'NOT_STARTED' &&
+      [
+        next.verification.identityProof.status,
+        next.verification.addressProof.status,
+        next.verification.employerReferences.status,
+        next.verification.backgroundConsent.status,
+        next.verification.fitnessVerification.status,
+      ].some(s => s !== 'NOT_STARTED')
+    ) {
+      next.verification.overallState = 'IN_PROGRESS';
+      next.verification.statusHeadline = 'Verification In Progress';
+      next.verification.statusMessage =
+        'Complete all remaining checklist items and submit for Appuge Safety review.';
+    }
+    this.cachedProfilesById.set(session.partnerId, next);
+    await localPreferenceStorage.savePartnerProfile(next);
+    return deepClone(next);
   }
 
   public async submitScreeningDocument(
@@ -847,34 +2980,13 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     kind: 'identity' | 'address',
     slot: ScreeningDocumentSlot,
   ) {
-    try {
-      return await this.http.request<PartnerProfile>(
-        LIVE_API_PATHS.nanny.kycUpload,
-        {
-          method: 'POST',
-          token: session.accessToken,
-          body: { kind, ...slot },
-        },
-      );
-    } catch (err) {
-      if (
-        err instanceof PartnerApiError &&
-        (err.code === 'UNAUTHORIZED' || err.code === 'FORBIDDEN_ROLE')
-      ) {
-        throw err;
-      }
-      const existing =
-        this.cachedProfilesById.get(session.partnerId) ||
-        buildFallbackPartnerProfile(session);
-      const next = deepClone(existing);
+    return this.mutateAndPersistVerification(session, next => {
       if (kind === 'identity') {
         next.verification.identityProof = { ...slot, status: 'SUBMITTED' };
       } else {
         next.verification.addressProof = { ...slot, status: 'SUBMITTED' };
       }
-      this.cachedProfilesById.set(session.partnerId, next);
-      return deepClone(next);
-    }
+    });
   }
 
   public async saveEmployerReferences(
@@ -882,7 +2994,7 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     payload: { notApplicable: boolean; items: EmployerReference[] },
   ) {
     try {
-      return await this.http.request<PartnerProfile>(
+      const res = await this.http.request<PartnerProfile | Record<string, unknown>>(
         LIVE_API_PATHS.nanny.verificationReferences,
         {
           method: 'POST',
@@ -890,6 +3002,12 @@ class HttpPartnerGateway implements PartnerBackendGateway {
           body: payload,
         },
       );
+      if (res && typeof res === 'object' && 'verification' in res) {
+        const hydrated = res as PartnerProfile;
+        this.cachedProfilesById.set(session.partnerId, hydrated);
+        await localPreferenceStorage.savePartnerProfile(hydrated);
+        return deepClone(hydrated);
+      }
     } catch (err) {
       if (
         err instanceof PartnerApiError &&
@@ -897,19 +3015,34 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       ) {
         throw err;
       }
-      const existing =
-        this.cachedProfilesById.get(session.partnerId) ||
-        buildFallbackPartnerProfile(session);
-      const next = deepClone(existing);
+    }
+    const updated = await this.mutateAndPersistVerification(session, next => {
       next.verification.employerReferences = {
         ...next.verification.employerReferences,
         status: payload.notApplicable ? 'NOT_APPLICABLE' : 'SUBMITTED',
         notApplicable: payload.notApplicable,
         items: payload.items,
       };
-      this.cachedProfilesById.set(session.partnerId, next);
-      return deepClone(next);
+      next.referenceContacts = payload.items.map(r => ({
+        name: r.contactName,
+        relation: r.familyOrRole,
+        phone: r.phone,
+        city: r.city,
+      }));
+    });
+    if (updated.fullName?.trim()) {
+      await this.http
+        .request<unknown>(LIVE_API_PATHS.nanny.me, {
+          method: 'POST',
+          token: session.accessToken,
+          body: {
+            fullName: updated.fullName.trim(),
+            referenceContacts: updated.referenceContacts || [],
+          },
+        })
+        .catch(() => undefined);
     }
+    return updated;
   }
 
   public async submitBackgroundConsent(
@@ -917,7 +3050,7 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     consentSubmitted: boolean,
   ) {
     try {
-      return await this.http.request<PartnerProfile>(
+      const res = await this.http.request<PartnerProfile | Record<string, unknown>>(
         LIVE_API_PATHS.nanny.verificationConsent,
         {
           method: 'POST',
@@ -925,6 +3058,12 @@ class HttpPartnerGateway implements PartnerBackendGateway {
           body: { consentSubmitted },
         },
       );
+      if (res && typeof res === 'object' && 'verification' in res) {
+        const hydrated = res as PartnerProfile;
+        this.cachedProfilesById.set(session.partnerId, hydrated);
+        await localPreferenceStorage.savePartnerProfile(hydrated);
+        return deepClone(hydrated);
+      }
     } catch (err) {
       if (
         err instanceof PartnerApiError &&
@@ -932,18 +3071,29 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       ) {
         throw err;
       }
-      const existing =
-        this.cachedProfilesById.get(session.partnerId) ||
-        buildFallbackPartnerProfile(session);
-      const next = deepClone(existing);
+    }
+    const updated = await this.mutateAndPersistVerification(session, next => {
+      next.policeConsentAccepted = consentSubmitted;
       next.verification.backgroundConsent = {
         ...next.verification.backgroundConsent,
         status: consentSubmitted ? 'SUBMITTED' : 'NOT_STARTED',
         consentSubmitted,
       };
-      this.cachedProfilesById.set(session.partnerId, next);
-      return deepClone(next);
+    });
+    if (updated.fullName?.trim()) {
+      await this.http
+        .request<unknown>(LIVE_API_PATHS.nanny.me, {
+          method: 'POST',
+          token: session.accessToken,
+          body: {
+            fullName: updated.fullName.trim(),
+            policeConsentAccepted: consentSubmitted,
+            informationAccuracyAccepted: true,
+          },
+        })
+        .catch(() => undefined);
     }
+    return updated;
   }
 
   public async submitFitnessVerification(
@@ -954,24 +3104,106 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       hasFitnessNote: boolean;
     },
   ) {
-    return this.http.request<PartnerProfile>(
-      '/api/v1/partner/verification/fitness',
-      {
-        method: 'POST',
-        token: session.accessToken,
-        body: payload,
-      },
-    );
+    try {
+      const res = await this.http.request<PartnerProfile | Record<string, unknown>>(
+        '/api/v1/partner/verification/fitness',
+        {
+          method: 'POST',
+          token: session.accessToken,
+          body: payload,
+        },
+      );
+      if (res && typeof res === 'object' && 'verification' in res) {
+        const hydrated = res as PartnerProfile;
+        this.cachedProfilesById.set(session.partnerId, hydrated);
+        await localPreferenceStorage.savePartnerProfile(hydrated);
+        return deepClone(hydrated);
+      }
+    } catch (err) {
+      if (
+        err instanceof PartnerApiError &&
+        (err.code === 'UNAUTHORIZED' || err.code === 'FORBIDDEN_ROLE')
+      ) {
+        throw err;
+      }
+    }
+    return this.mutateAndPersistVerification(session, next => {
+      next.verification.fitnessVerification = {
+        ...next.verification.fitnessVerification,
+        status:
+          payload.generalFitnessDeclared && payload.immunizationReady
+            ? 'SUBMITTED'
+            : 'IN_PROGRESS',
+        generalFitnessDeclared: payload.generalFitnessDeclared,
+        immunizationReady: payload.immunizationReady,
+        hasFitnessNote: payload.hasFitnessNote,
+      };
+    });
   }
 
   public async submitVerificationForReview(session: PartnerSession) {
-    return this.http.request<PartnerProfile>(
-      '/api/v1/partner/verification/submit',
-      {
-        method: 'POST',
-        token: session.accessToken,
-      },
-    );
+    try {
+      const res = await this.http.request<PartnerProfile | Record<string, unknown>>(
+        LIVE_API_PATHS.nanny.applicationSubmit,
+        {
+          method: 'POST',
+          token: session.accessToken,
+          body: {
+            informationAccuracyAccepted: true,
+            policeConsentAccepted: true,
+          },
+        },
+      );
+      if (res && typeof res === 'object' && 'verification' in res) {
+        const hydrated = res as PartnerProfile;
+        this.cachedProfilesById.set(session.partnerId, hydrated);
+        await localPreferenceStorage.savePartnerProfile(hydrated);
+        return deepClone(hydrated);
+      }
+      const meAfter = await this.fetchNannyMeBestEffort(session).catch(() => null);
+      if (meAfter?.profile) {
+        return deepClone(meAfter.profile);
+      }
+    } catch (err) {
+      if (
+        err instanceof PartnerApiError &&
+        (err.code === 'UNAUTHORIZED' ||
+          err.code === 'FORBIDDEN_ROLE' ||
+          err.code === 'VALIDATION_ERROR')
+      ) {
+        throw err;
+      }
+    }
+    const existing =
+      this.cachedProfilesById.get(session.partnerId) ||
+      (await localPreferenceStorage
+        .loadPartnerProfile(session.partnerId)
+        .catch(() => null));
+    if (existing?.fullName?.trim()) {
+      await this.http
+        .request<unknown>(LIVE_API_PATHS.nanny.me, {
+          method: 'POST',
+          token: session.accessToken,
+          body: {
+            fullName: existing.fullName.trim(),
+            informationAccuracyAccepted: true,
+            policeConsentAccepted: true,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return this.mutateAndPersistVerification(session, next => {
+      next.profileSubmitted = true;
+      next.verification.overallState = 'UNDER_REVIEW';
+      next.verification.statusHeadline = 'Documents Submitted';
+      next.verification.statusMessage =
+        'Your documents have been submitted successfully. Our admin team is reviewing your profile.';
+      next.verification.submittedAtLabel = new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
+    });
   }
 
   public async setOnlineAvailability(
@@ -1522,6 +3754,10 @@ class DemoSandboxGateway implements PartnerBackendGateway {
     }
   }
 
+  public clearCache(): void {
+    // DemoSandboxGateway uses in-memory fixtures for the active test/demo session.
+  }
+
   public async approveCurrentDemoAccount(
     session: PartnerSession,
   ): Promise<PartnerProfile> {
@@ -1706,7 +3942,14 @@ class DemoSandboxGateway implements PartnerBackendGateway {
       uri: string;
       type?: string;
       fileName?: string;
-      documentType?: 'PROFILE_PHOTO' | 'VERIFICATION_PHOTO' | 'IDENTITY_PROOF' | 'ADDRESS_PROOF' | 'FITNESS_DOCUMENT';
+      documentType?:
+        | 'PROFILE_PHOTO'
+        | 'VERIFICATION_PHOTO'
+        | 'IDENTITY_PROOF'
+        | 'ADDRESS_PROOF'
+        | 'FITNESS_DOCUMENT'
+        | 'POLICE_VERIFICATION'
+        | 'EXPERIENCE_CERTIFICATE';
     },
   ): Promise<{ photoUrl: string }> {
     this.assertDemoAllowed();
@@ -1726,6 +3969,73 @@ class DemoSandboxGateway implements PartnerBackendGateway {
     const next = { ...deepClone(existing), ...payload } as PartnerProfile;
     this.profilesById.set(session.partnerId, next);
     return deepClone(next);
+  }
+
+  public async submitProfileChangeRequest(
+    session: PartnerSession,
+    input: {
+      changes: Record<string, unknown>;
+      summaryItems: Array<{
+        fieldKey: string;
+        fieldLabel: string;
+        previousValue: string;
+        requestedValue: string;
+      }>;
+      reason: string;
+    },
+  ): Promise<{
+    profile: PartnerProfile;
+    request: ProfileChangeRequestItem;
+    appliedImmediately: boolean;
+  }> {
+    this.assertDemoAllowed();
+    await delay(320);
+    const existing =
+      this.profilesById.get(session.partnerId) ||
+      buildFallbackPartnerProfile(session);
+
+    const requestItem: ProfileChangeRequestItem = {
+      id: `CR-${Date.now().toString().slice(-6)}`,
+      fieldKey:
+        input.summaryItems.length === 1
+          ? input.summaryItems[0].fieldKey
+          : 'profile_update',
+      fieldLabel:
+        input.summaryItems.length === 1
+          ? input.summaryItems[0].fieldLabel
+          : `${input.summaryItems.length} profile fields`,
+      previousValue: input.summaryItems
+        .map(s => `${s.fieldLabel}: ${s.previousValue || 'Not set'}`)
+        .join(' | '),
+      requestedValue: input.summaryItems
+        .map(s => `${s.fieldLabel}: ${s.requestedValue || 'Not set'}`)
+        .join(' | '),
+      reason: input.reason,
+      status: 'PENDING',
+      submittedAt: new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      requestedPayload: input.changes,
+    };
+
+    const next = deepClone(existing);
+    next.profileChangeRequests = [
+      requestItem,
+      ...(existing.profileChangeRequests || []),
+    ].slice(0, 25);
+    this.profilesById.set(session.partnerId, next);
+    await localPreferenceStorage.saveProfileChangeRequests(
+      session.partnerId,
+      next.profileChangeRequests,
+    );
+
+    return {
+      profile: deepClone(next),
+      request: requestItem,
+      appliedImmediately: false,
+    };
   }
 
   public async submitScreeningDocument(

@@ -12,11 +12,31 @@ export interface AppugePartnerConfig {
   allowDemoSandbox: boolean;
 }
 
-const API_BASE_URL: string | null = 'https://favorites-novels-scoop-disabilities.trycloudflare.com';
+function readEnvString(key: string): string | null {
+  const env = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process?.env;
+  const val = env?.[key]?.trim();
+  return val ? val : null;
+}
+
+const DEFAULT_API_BASE_URL: string | null =
+  'https://minneapolis-closed-accessibility-cardiovascular.trycloudflare.com';
+
+const API_BASE_URL: string | null =
+  readEnvString('APPUGE_API_BASE_URL') ||
+  readEnvString('API_BASE_URL') ||
+  DEFAULT_API_BASE_URL;
+
+const WS_BASE_URL: string | null = API_BASE_URL
+  ? API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:')
+  : null;
+
+export const APP_VERSION = '0.0.1';
 
 export const PARTNER_ENV_CONFIG: AppugePartnerConfig = {
   apiBaseUrl: API_BASE_URL,
-  wsUrl: 'wss://favorites-novels-scoop-disabilities.trycloudflare.com',
+  wsUrl: WS_BASE_URL,
   requestTimeoutMs: 12000,
   allowDemoSandbox: !API_BASE_URL,
 };

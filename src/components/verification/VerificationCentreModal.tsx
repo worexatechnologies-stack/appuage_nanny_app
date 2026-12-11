@@ -38,6 +38,7 @@ import {
 import {
   AtelierButton,
   AtelierTextInput,
+  FileSourcePickerSheet,
   GentleEntrance,
   HairlineDivider,
   ProgressBar,
@@ -45,6 +46,7 @@ import {
   StatusBadge,
   StatusTone,
   UploadSlotCard,
+  useFileSourcePicker,
 } from '../ui';
 import {
   ADDRESS_DOC_TYPES,
@@ -58,12 +60,9 @@ import {
   VerificationState,
 } from '../../types/domain';
 import { usePartner } from '../../context/PartnerContext';
-import {
-  pickDocumentOrImage,
-  pickImageFromGallery,
-} from '../../utils/mediaPicker';
 import { countVerificationItemsReady } from '../../utils/formatting';
 import { PARTNER_ENV_CONFIG } from '../../services/api/config';
+import { ProtectedDocumentPreview } from './ProtectedDocumentPreview';
 
 type SubScreen =
   | 'overview'
@@ -72,6 +71,7 @@ type SubScreen =
   | 'references'
   | 'consent'
   | 'fitness'
+  | 'police'
   | 'verificationPhoto';
 
 interface VerificationCentreContentProps {
@@ -170,6 +170,8 @@ export const VerificationCentreContent: React.FC<
   const {
     profile,
     session,
+    highlightedVerificationDocType,
+    setHighlightedVerificationDocType,
     enterDemoSandbox,
     approveCurrentDemoAccount,
     submitScreeningDocument,
@@ -177,6 +179,7 @@ export const VerificationCentreContent: React.FC<
     submitBackgroundConsent,
     submitFitnessVerification,
     uploadProfilePhoto,
+    uploadWizardKycDoc,
     submitVerificationForReview,
   } = usePartner();
 
@@ -194,6 +197,16 @@ export const VerificationCentreContent: React.FC<
     verification?.verificationPhoto?.fileName,
   );
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
+  const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
+  const [docSaved, setDocSaved] = useState(false);
+  const [policeUploaded, setPoliceUploaded] = useState(
+    Boolean(profile?.kycDocuments?.policeVerification),
+  );
+  const [policeFileName, setPoliceFileName] = useState<string | undefined>(
+    profile?.kycDocuments?.policeVerification?.name ||
+      profile?.kycDocuments?.policeVerification?.fileName,
+  );
+  const { sheetProps, pickWithChooser } = useFileSourcePicker();
 
   // Identity / Address form state
   const [idDocType, setIdDocType] = useState<string>(
@@ -249,12 +262,12 @@ export const VerificationCentreContent: React.FC<
       return;
     }
     setIdDocType(verification.identityProof.documentType || 'Aadhaar Card');
-    setIdFront(verification.identityProof.hasFront);
-    setIdBack(verification.identityProof.hasBack);
+    setIdFront(prev => prev || verification.identityProof.hasFront);
+    setIdBack(prev => prev || verification.identityProof.hasBack);
 
     setAddrDocType(verification.addressProof.documentType || 'Rental Agreement');
-    setAddrFront(verification.addressProof.hasFront);
-    setAddrBack(verification.addressProof.hasBack);
+    setAddrFront(prev => prev || verification.addressProof.hasFront);
+    setAddrBack(prev => prev || verification.addressProof.hasBack);
 
     setRefNotApplicable(verification.employerReferences.notApplicable);
     setRefItems(verification.employerReferences.items);
@@ -263,7 +276,40 @@ export const VerificationCentreContent: React.FC<
     setFitGeneral(verification.fitnessVerification.generalFitnessDeclared);
     setFitImmunity(verification.fitnessVerification.immunizationReady);
     setFitNoteUploaded(verification.fitnessVerification.hasFitnessNote);
-  }, [verification]);
+
+    if (profile?.kycDocuments?.policeVerification) {
+      setPoliceUploaded(true);
+      setPoliceFileName(
+        profile.kycDocuments.policeVerification.name ||
+          profile.kycDocuments.policeVerification.fileName ||
+          'police_verification',
+      );
+    }
+  }, [verification, profile?.kycDocuments]);
+
+  useEffect(() => {
+    if (!highlightedVerificationDocType) {
+      return;
+    }
+    const norm = highlightedVerificationDocType.trim().toLowerCase();
+    const targetMap: Record<string, SubScreen> = {
+      identity_proof: 'identity',
+      identity: 'identity',
+      address_proof: 'address',
+      address: 'address',
+      medical_fitness: 'fitness',
+      fitness: 'fitness',
+      police_verification: 'police',
+      police: 'police',
+      profile_photo: 'verificationPhoto',
+      verificationphoto: 'verificationPhoto',
+    };
+    const nextScreen = targetMap[norm];
+    if (nextScreen) {
+      setSubScreen(nextScreen);
+      setHighlightedVerificationDocType(null);
+    }
+  }, [highlightedVerificationDocType, setHighlightedVerificationDocType]);
 
   if (!verification) {
     return null;
@@ -273,6 +319,42 @@ export const VerificationCentreContent: React.FC<
   const progressPct = Math.round((readyCount / total) * 100);
   const hero = getHeroMeta(verification.overallState);
   const isApproved = verification.overallState === 'APPROVED';
+
+  const policeDocRecord = profile?.kycDocuments?.policeVerification;
+  const policeStatusUpper = (policeDocRecord?.reviewStatus || '').trim().toUpperCase();
+  const policeChecklistStatus: ScreeningChecklistStatus =
+    policeStatusUpper === 'APPROVED' || policeStatusUpper === 'VERIFIED'
+      ? 'VERIFIED'
+      : policeStatusUpper === 'REJECTED' ||
+          policeStatusUpper === 'DECLINED' ||
+          policeStatusUpper === 'ACTION_REQUIRED'
+        ? 'ACTION_REQUIRED'
+        : policeStatusUpper === 'UNDER_REVIEW' || policeStatusUpper === 'IN_REVIEW'
+          ? 'UNDER_REVIEW'
+          : policeUploaded || policeStatusUpper === 'PENDING' || policeStatusUpper === 'SUBMITTED'
+            ? 'SUBMITTED'
+            : 'NOT_STARTED';
+
+  const activeDocRecord =
+    subScreen === 'identity'
+      ? profile?.kycDocuments?.identityProof
+      : subScreen === 'address'
+        ? profile?.kycDocuments?.addressProof
+        : subScreen === 'fitness'
+          ? profile?.kycDocuments?.medicalFitness
+          : subScreen === 'police'
+            ? profile?.kycDocuments?.policeVerification
+            : null;
+  const activeReviewNote =
+    subScreen === 'identity'
+      ? verification.identityProof.reviewerNote || activeDocRecord?.reviewNote
+      : subScreen === 'address'
+        ? verification.addressProof.reviewerNote || activeDocRecord?.reviewNote
+        : subScreen === 'fitness'
+          ? verification.fitnessVerification.reviewerNote || activeDocRecord?.reviewNote
+          : subScreen === 'police'
+            ? activeDocRecord?.reviewNote
+            : null;
 
   const idConfig = IDENTITY_DOC_TYPES.find(d => d.type === idDocType) || IDENTITY_DOC_TYPES[0];
   const addrConfig =
@@ -300,7 +382,14 @@ export const VerificationCentreContent: React.FC<
           frontPreviewLabel: `${idDocType} front attached`,
           backPreviewLabel: idBack ? `${idDocType} back attached` : undefined,
         });
+        setDocSaved(true);
         setSubScreen('overview');
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Unable to save document. Please try again.',
+        );
       } finally {
         setBusy(false);
       }
@@ -326,7 +415,14 @@ export const VerificationCentreContent: React.FC<
         frontPreviewLabel: `${addrDocType} page attached`,
         backPreviewLabel: addrBack ? `${addrDocType} back attached` : undefined,
       });
+      setDocSaved(true);
       setSubScreen('overview');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save document. Please try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -370,6 +466,12 @@ export const VerificationCentreContent: React.FC<
         items: refItems,
       });
       setSubScreen('overview');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save references. Please try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -385,6 +487,12 @@ export const VerificationCentreContent: React.FC<
     try {
       await submitBackgroundConsent(true);
       setSubScreen('overview');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save consent. Please try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -404,15 +512,31 @@ export const VerificationCentreContent: React.FC<
         hasFitnessNote: fitNoteUploaded,
       });
       setSubScreen('overview');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save fitness verification. Please try again.',
+      );
     } finally {
       setBusy(false);
     }
   };
 
   const handleFinalSubmit = async () => {
+    setErrorMsg(null);
+    if (readyCount < total) {
+      setErrorMsg(
+        `Please complete all ${total} required items (${readyCount} of ${total} done) before submitting for review.`,
+      );
+      return;
+    }
     setBusy(true);
     try {
-      await submitVerificationForReview();
+      const ok = await submitVerificationForReview();
+      if (ok) {
+        onClose?.();
+      }
     } finally {
       setBusy(false);
     }
@@ -521,7 +645,11 @@ export const VerificationCentreContent: React.FC<
                     ? 'Employer References'
                     : subScreen === 'consent'
                       ? 'Background Consent'
-                      : 'Fitness Verification'}
+                      : subScreen === 'police'
+                        ? 'Police Verification'
+                        : subScreen === 'verificationPhoto'
+                          ? 'Profile Photo'
+                          : 'Fitness Verification'}
             </Text>
           </View>
         ) : (
@@ -640,7 +768,9 @@ export const VerificationCentreContent: React.FC<
                 'identity',
                 1,
                 'Identity proof',
-                verification.identityProof.documentType || 'Aadhaar Card or Voter ID',
+                verification.identityProof.reviewerNote ||
+                  verification.identityProof.documentType ||
+                  'Aadhaar Card or Voter ID',
                 verification.identityProof.status,
                 <ShieldCheck size={18} color={Colors.forestDeep} />,
               )}
@@ -650,7 +780,9 @@ export const VerificationCentreContent: React.FC<
                 'address',
                 2,
                 'Address proof',
-                verification.addressProof.documentType || 'Rental agreement, bill, or ID',
+                verification.addressProof.reviewerNote ||
+                  verification.addressProof.documentType ||
+                  'Rental agreement, bill, or ID',
                 verification.addressProof.status,
                 <Home size={18} color={Colors.forestDeep} />,
               )}
@@ -688,11 +820,26 @@ export const VerificationCentreContent: React.FC<
                 'fitness',
                 5,
                 'Fitness verification',
-                verification.fitnessVerification.generalFitnessDeclared
-                  ? 'Work-fitness confirmed'
-                  : 'Health readiness & immunization',
+                verification.fitnessVerification.reviewerNote ||
+                  (verification.fitnessVerification.generalFitnessDeclared
+                    ? 'Work-fitness confirmed'
+                    : 'Health readiness & immunization'),
                 verification.fitnessVerification.status,
                 <HeartPulse size={18} color={Colors.forestDeep} />,
+              )}
+              <HairlineDivider />
+
+              {renderChecklistRow(
+                'police',
+                6,
+                'Police verification',
+                policeDocRecord?.reviewNote
+                  ? policeDocRecord.reviewNote
+                  : policeFileName
+                    ? `Uploaded: ${policeFileName}`
+                    : 'Upload police clearance certificate',
+                policeChecklistStatus,
+                <ShieldCheck size={18} color={Colors.forestDeep} />,
               )}
             </View>
 
@@ -723,20 +870,27 @@ export const VerificationCentreContent: React.FC<
               </>
             ) : null}
 
+            {errorMsg &&
+            !(session?.mode === 'DEMO' && PARTNER_ENV_CONFIG.allowDemoSandbox) ? (
+              <Text style={styles.errorText}>{errorMsg}</Text>
+            ) : null}
+
             {!isApproved ? (
               <AtelierButton
                 label={
-                  verification.overallState === 'UNDER_REVIEW' ||
-                  verification.overallState === 'SUBMITTED'
-                    ? 'Submitted for Review'
+                  verification.overallState === 'UNDER_REVIEW' &&
+                  readyCount >= total
+                    ? 'Done · Under Review'
                     : 'Submit for Review'
                 }
-                onPress={handleFinalSubmit}
-                loading={busy}
-                disabled={
-                  verification.overallState === 'UNDER_REVIEW' ||
-                  verification.overallState === 'SUBMITTED'
+                onPress={
+                  verification.overallState === 'UNDER_REVIEW' &&
+                  readyCount >= total
+                    ? () => onClose?.()
+                    : handleFinalSubmit
                 }
+                loading={busy}
+                disabled={busy}
                 testID="verif-submit-review-btn"
               />
             ) : null}
@@ -778,6 +932,22 @@ export const VerificationCentreContent: React.FC<
               {subScreen === 'identity' ? idConfig.hint : addrConfig.hint}
             </Text>
 
+            {activeReviewNote ? (
+              <View style={styles.actionHighlight}>
+                <AlertTriangle size={16} color={Colors.terracottaDeep} />
+                <Text style={[Typography.caption, { flex: 1 }]}>
+                  Review note: {activeReviewNote}
+                </Text>
+              </View>
+            ) : null}
+
+            <ProtectedDocumentPreview
+              label={subScreen === 'identity' ? 'Identity Proof' : 'Address Proof'}
+              record={activeDocRecord}
+              accessToken={session?.accessToken}
+              cacheVersion={profile?.updatedAt || profile?.submittedAt}
+            />
+
             <View style={styles.uploadStack}>
               <UploadSlotCard
                 sideLabel="Front side"
@@ -794,9 +964,11 @@ export const VerificationCentreContent: React.FC<
                   if (uploadingSlot === slotKey) {
                     return;
                   }
-                  const picked = isIdentity
-                    ? await pickImageFromGallery()
-                    : await pickDocumentOrImage();
+                  const picked = await pickWithChooser({
+                    title: isIdentity
+                      ? `Upload ${idDocType} (Front)`
+                      : `Upload ${addrDocType} (Front)`,
+                  });
                   if (picked.cancelled) {
                     return;
                   }
@@ -817,6 +989,36 @@ export const VerificationCentreContent: React.FC<
                     } else {
                       setAddrFront(true);
                     }
+                    const autoCompleteSingleSide = isIdentity
+                      ? !idConfig.requiresBack
+                      : !addrConfig.requiresBack;
+                    const sideAlreadyReady = isIdentity
+                      ? autoCompleteSingleSide || idBack
+                      : autoCompleteSingleSide || addrBack;
+                    if (sideAlreadyReady) {
+                      await submitScreeningDocument(
+                        isIdentity ? 'identity' : 'address',
+                        {
+                          status: 'SUBMITTED',
+                          documentType: isIdentity ? idDocType : addrDocType,
+                          hasFront: true,
+                          hasBack: isIdentity ? idBack : addrBack,
+                          requiresBack: isIdentity
+                            ? idConfig.requiresBack
+                            : addrConfig.requiresBack,
+                          frontPreviewLabel: picked.asset.fileName,
+                          backPreviewLabel: (isIdentity ? idBack : addrBack)
+                            ? `${isIdentity ? idDocType : addrDocType} back attached`
+                            : undefined,
+                        },
+                      );
+                      setDocSaved(true);
+                    } else {
+                      setDocSaved(false);
+                    }
+                    setUploadSuccessMsg(
+                      `Document uploaded successfully (${picked.asset.fileName})`,
+                    );
                   } catch (err) {
                     setErrorMsg(
                       err instanceof Error
@@ -847,9 +1049,11 @@ export const VerificationCentreContent: React.FC<
                     if (uploadingSlot === slotKey) {
                       return;
                     }
-                    const picked = isIdentity
-                      ? await pickImageFromGallery()
-                      : await pickDocumentOrImage();
+                    const picked = await pickWithChooser({
+                      title: isIdentity
+                        ? `Upload ${idDocType} (Back)`
+                        : `Upload ${addrDocType} (Back)`,
+                    });
                     if (picked.cancelled) {
                       return;
                     }
@@ -870,6 +1074,28 @@ export const VerificationCentreContent: React.FC<
                       } else {
                         setAddrBack(true);
                       }
+                      if (isIdentity ? idFront : addrFront) {
+                        await submitScreeningDocument(
+                          isIdentity ? 'identity' : 'address',
+                          {
+                            status: 'SUBMITTED',
+                            documentType: isIdentity ? idDocType : addrDocType,
+                            hasFront: true,
+                            hasBack: true,
+                            requiresBack: isIdentity
+                              ? idConfig.requiresBack
+                              : addrConfig.requiresBack,
+                            frontPreviewLabel: `${isIdentity ? idDocType : addrDocType} front attached`,
+                            backPreviewLabel: picked.asset.fileName,
+                          },
+                        );
+                        setDocSaved(true);
+                      } else {
+                        setDocSaved(false);
+                      }
+                      setUploadSuccessMsg(
+                        `Document uploaded successfully (${picked.asset.fileName})`,
+                      );
                     } catch (err) {
                       setErrorMsg(
                         err instanceof Error
@@ -884,14 +1110,29 @@ export const VerificationCentreContent: React.FC<
               ) : null}
             </View>
 
+            {uploadingSlot ? (
+              <Text style={styles.uploadingText}>Uploading document...</Text>
+            ) : null}
+
+            {uploadSuccessMsg && !errorMsg ? (
+              <Text style={styles.successText}>{uploadSuccessMsg}</Text>
+            ) : null}
+
             {errorMsg ? (
               <Text style={styles.errorText}>{errorMsg}</Text>
             ) : null}
 
             <AtelierButton
-              label="Save Document"
+              label={
+                uploadingSlot
+                  ? 'Uploading document...'
+                  : docSaved
+                    ? 'Document Saved'
+                    : 'Save Document'
+              }
               onPress={() => handleSaveDoc(subScreen)}
-              loading={busy}
+              loading={busy || Boolean(uploadingSlot)}
+              disabled={busy || Boolean(uploadingSlot)}
             />
           </GentleEntrance>
         )}
@@ -1120,7 +1361,9 @@ export const VerificationCentreContent: React.FC<
                 if (uploadingSlot === 'fitness') {
                   return;
                 }
-                const picked = await pickDocumentOrImage();
+                const picked = await pickWithChooser({
+                  title: 'Upload Fitness Certificate',
+                });
                 if (picked.cancelled) {
                   return;
                 }
@@ -1161,7 +1404,102 @@ export const VerificationCentreContent: React.FC<
             />
           </GentleEntrance>
         )}
+
+        {/* POLICE VERIFICATION SUB-SCREEN */}
+        {subScreen === 'police' && (
+          <GentleEntrance style={styles.stack}>
+            <Text style={Typography.screenTitle}>Police verification</Text>
+            <Text style={Typography.caption}>
+              Upload your police clearance / verification certificate (PDF, JPEG, PNG, or WebP).
+            </Text>
+
+            {activeReviewNote ? (
+              <View style={styles.actionHighlight}>
+                <AlertTriangle size={16} color={Colors.terracottaDeep} />
+                <Text style={[Typography.caption, { flex: 1 }]}>
+                  Review note: {activeReviewNote}
+                </Text>
+              </View>
+            ) : null}
+
+            <ProtectedDocumentPreview
+              label="Police Verification"
+              record={activeDocRecord}
+              accessToken={session?.accessToken}
+              cacheVersion={profile?.updatedAt || profile?.submittedAt}
+            />
+
+            <UploadSlotCard
+              sideLabel="Police verification certificate"
+              uploaded={policeUploaded}
+              previewText={
+                policeFileName
+                  ? `Uploaded: ${policeFileName}`
+                  : 'Police verification document attached'
+              }
+              onPress={async () => {
+                setErrorMsg(null);
+                if (uploadingSlot === 'police') {
+                  return;
+                }
+                const picked = await pickWithChooser({
+                  title: 'Upload Police Verification',
+                });
+                if (picked.cancelled) {
+                  return;
+                }
+                if (picked.error || !picked.asset) {
+                  setErrorMsg(picked.error || 'Unable to select document.');
+                  return;
+                }
+                if (!session?.accessToken) {
+                  setErrorMsg('Please sign in to upload documents.');
+                  return;
+                }
+                setUploadingSlot('police');
+                try {
+                  await uploadProfilePhoto({
+                    uri: picked.asset.uri,
+                    fileName: picked.asset.fileName,
+                    type: picked.asset.mimeType,
+                    documentType: 'POLICE_VERIFICATION',
+                  });
+                  setPoliceFileName(picked.asset.fileName);
+                  setPoliceUploaded(true);
+                  setUploadSuccessMsg(
+                    `Document uploaded successfully (${picked.asset.fileName})`,
+                  );
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : 'Upload failed. Please try again.',
+                  );
+                } finally {
+                  setUploadingSlot(null);
+                }
+              }}
+            />
+
+            {uploadingSlot === 'police' ? (
+              <Text style={styles.uploadingText}>Uploading document...</Text>
+            ) : null}
+            {uploadSuccessMsg && !errorMsg ? (
+              <Text style={styles.successText}>{uploadSuccessMsg}</Text>
+            ) : null}
+            {errorMsg ? (
+              <Text style={styles.errorText}>{errorMsg}</Text>
+            ) : null}
+
+            <AtelierButton
+              label={policeUploaded ? 'Document Saved' : 'Done'}
+              onPress={() => setSubScreen('overview')}
+              disabled={uploadingSlot === 'police'}
+            />
+          </GentleEntrance>
+        )}
       </ScrollView>
+      <FileSourcePickerSheet {...sheetProps} />
     </SafeAreaView>
   );
 };
@@ -1365,5 +1703,15 @@ const styles = StyleSheet.create({
   errorText: {
     ...Typography.captionStrong,
     color: Colors.dangerText,
+  },
+  uploadingText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: Colors.forestDeep,
+  },
+  successText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: '#2E7D32',
   },
 });
