@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Text,
   TextInput,
@@ -20,7 +20,7 @@ import { Colors } from '../../theme';
 import { AtelierButton, GentleEntrance } from '../../components/ui';
 import { BrandCrestSvg } from '../../components/illustrations/CareIllustrations';
 import { usePartner } from '../../context/PartnerContext';
-import { PartnerApiError } from '../../services/api/errors';
+import { PartnerApiError, getSafeErrorMessage } from '../../services/api/errors';
 import {
   OtpChallengeState,
   authStyles,
@@ -67,11 +67,20 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [conflictAccountExists, setConflictAccountExists] = useState(false);
   const hasGoogleSignupToken = Boolean(initialPrefill?.googleSignupToken);
+  const mountedRef = useRef(true);
+  const submitLockRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const cleanPhone = phoneDigits.replace(/\D/g, '').slice(0, 10);
 
   const handleContinue = async () => {
-    if (loading) {
+    if (submitLockRef.current || loading) {
       return;
     }
     setErrorText(null);
@@ -100,9 +109,13 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
     }
 
     const apiPhone = buildApiPhone(countryCode, cleanPhone);
+    submitLockRef.current = true;
     setLoading(true);
     try {
       const res = await requestOtp(apiPhone, 'register');
+      if (!mountedRef.current) {
+        return;
+      }
       const demoOtp = res.demoOtp ?? res.demoHint;
       onOtpSent({
         mode: 'signup',
@@ -120,14 +133,18 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
         googleSignupToken: initialPrefill?.googleSignupToken,
       });
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       if (err instanceof PartnerApiError && err.code === 'CONFLICT') {
         setConflictAccountExists(true);
       }
-      setErrorText(
-        err instanceof Error ? err.message : 'Unable to send OTP right now.',
-      );
+      setErrorText(getSafeErrorMessage(err, 'Unable to send OTP right now.'));
     } finally {
-      setLoading(false);
+      submitLockRef.current = false;
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

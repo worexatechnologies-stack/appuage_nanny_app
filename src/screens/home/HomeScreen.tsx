@@ -180,9 +180,21 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     openAvailabilityModal,
     openReviewsModal,
     needsPostApprovalRelogin,
+    sessionUpgradeState,
+    sessionUpgradeError,
     signOut,
     payments,
   } = usePartner();
+
+  const isVerifiedStatus = profile?.applicationStatus
+    ? profile.applicationStatus === 'verified'
+    : profile?.verification?.overallState === 'APPROVED';
+  const isActivatingApprovedAccount = Boolean(
+    isVerifiedStatus &&
+      session?.isOnboardingToken &&
+      sessionUpgradeState !== 'relogin_required' &&
+      sessionUpgradeState !== 'not_approved',
+  );
 
   const [detailRequest, setDetailRequest] = useState<CustomerEnquiry | null>(
     null,
@@ -429,7 +441,26 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
         </View>
 
         <GentleEntrance style={styles.mainStack}>
-          {needsPostApprovalRelogin ? (
+          {isActivatingApprovedAccount ? (
+            <View
+              style={{
+                backgroundColor: Colors.ivoryWarm,
+                borderRadius: Radii.lg,
+                padding: Spacing.md,
+                borderWidth: 1,
+                borderColor: Colors.border,
+                marginBottom: Spacing.sm,
+                gap: 4,
+              }}
+              testID="home-activating-approved-banner">
+              <Text style={Typography.bodyStrong}>
+                Activating approved account…
+              </Text>
+              <Text style={Typography.caption}>
+                Syncing your verified partner session so pricing and booking features unlock automatically.
+              </Text>
+            </View>
+          ) : needsPostApprovalRelogin ? (
             <TouchableOpacity
               style={{
                 backgroundColor: Colors.sagePale,
@@ -446,10 +477,11 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               accessibilityRole="button"
               testID="home-relogin-approved-banner">
               <Text style={Typography.bodyStrong}>
-                Profile Approved — Sign In to Activate Full Access
+                Profile Approved — Sign In to Complete Activation
               </Text>
               <Text style={Typography.caption}>
-                Tap here to sign in again with your approved account so pricing and booking features unlock.
+                {sessionUpgradeError ||
+                  'Tap here to sign in again so pricing and booking features unlock.'}
               </Text>
             </TouchableOpacity>
           ) : null}

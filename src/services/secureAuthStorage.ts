@@ -225,6 +225,37 @@ export const localPreferenceStorage = {
     }
   },
 
+  async clearPartnerPrivateCache(partnerId?: string): Promise<void> {
+    try {
+      const keysToRemove: string[] = [];
+      if (partnerId) {
+        keysToRemove.push(
+          `${LOCAL_PROFILE_KEY}:${partnerId}`,
+          `${PROFILE_CHANGE_REQUESTS_KEY}:${partnerId}`,
+        );
+      }
+      if (typeof AsyncStorage.getAllKeys === 'function') {
+        const allKeys = await AsyncStorage.getAllKeys();
+        for (const key of allKeys) {
+          if (
+            key.startsWith(`${LOCAL_PROFILE_KEY}:`) ||
+            key.startsWith(`${PROFILE_CHANGE_REQUESTS_KEY}:`)
+          ) {
+            keysToRemove.push(key);
+          }
+        }
+      }
+      const uniqueKeys = Array.from(new Set(keysToRemove));
+      if (uniqueKeys.length > 0) {
+        await Promise.all(
+          uniqueKeys.map(k => AsyncStorage.removeItem(k).catch(() => {})),
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+  },
+
   async savePendingKycQueue(
     entries: Array<[string, { uri: string; fileName?: string; type?: string }]>,
   ): Promise<void> {

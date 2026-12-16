@@ -1,5 +1,5 @@
 import { PARTNER_ENV_CONFIG } from './config';
-import { PartnerApiError } from './errors';
+import { PartnerApiError, sanitizeBackendErrorMessage } from './errors';
 
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -7,11 +7,12 @@ interface RequestOptions {
   token?: string | null;
   idempotencyKey?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /**
  * Typed HTTP transport for Appuge Partner APIs when a live backend URL is configured.
- * Enforces role tokens, idempotency keys for booking mutations, and structured conflict errors.
+ * Enforces role tokens, originless mobile headers, idempotency keys, and safe normalized errors.
  */
 export class PartnerHttpClient {
   private readonly baseUrl: string | null;
@@ -32,12 +33,20 @@ export class PartnerHttpClient {
         'Appuge Partner live API URL is not configured in this environment.',
       );
     }
+    if (options.signal?.aborted) {
+      throw new PartnerApiError('REQUEST_ABORTED', 'Request was cancelled.', {
+        retryable: false,
+      });
+    }
 
     const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      options.timeoutMs ?? this.defaultTimeoutMs,
-    );
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener?.('abort', onExternalAbort);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, options.timeoutMs ?? this.defaultTimeoutMs);
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -65,81 +74,11 @@ export class PartnerHttpClient {
       const payload = text ? safeJsonParse(text) : null;
 
       if (!response.ok) {
-        const msg = extractErrorMessage(payload);
-        if (response.status === 401) {
-          throw new PartnerApiError(
-            'UNAUTHORIZED',
-            msg ||
-              'Invalid or expired verification code. Please check the code or resend OTP.',
-            { status: 401 },
-          );
-        }
-        if (response.status === 403) {
-          throw new PartnerApiError(
-            'FORBIDDEN_ROLE',
-            msg || `Access denied (${path}). Please contact support.`,
-            { status: 403 },
-          );
-        }
-        if (response.status === 429) {
-          const retryAfterSeconds = parseRetryAfterSeconds(
-            response.headers?.get?.('retry-after'),
-            payload,
-          );
-          throw new PartnerApiError(
-            'RATE_LIMITED',
-            msg ||
-              (retryAfterSeconds
-                ? `Too many attempts. Please wait ${retryAfterSeconds} seconds before trying again.`
-                : 'Too many attempts. Please wait a minute before trying again.'),
-            { status: 429, retryable: true, retryAfterSeconds },
-          );
-        }
-        if (response.status === 409) {
-          const reason = payload?.code;
-          if (reason === 'ALREADY_CLAIMED') {
-            throw new PartnerApiError(
-              'ALREADY_CLAIMED',
-              'Another verified partner has just accepted this request.',
-              { status: 409 },
-            );
-          }
-          if (reason === 'REQUEST_EXPIRED') {
-            throw new PartnerApiError(
-              'REQUEST_EXPIRED',
-              'The response window for this booking request has expired.',
-              { status: 409 },
-            );
-          }
-          if (
-            path.includes('booking') ||
-            reason === 'STALE_BOOKING_CONFLICT'
-          ) {
-            throw new PartnerApiError(
-              'STALE_BOOKING_CONFLICT',
-              msg || 'This booking changed on the server. Refreshing latest status.',
-              { status: 409, retryable: true },
-            );
-          }
-          throw new PartnerApiError(
-            'CONFLICT',
-            msg ||
-              'An account with this phone number or email already exists. Please sign in instead.',
-            { status: 409 },
-          );
-        }
-        if (response.status === 422 || response.status === 400) {
-          const fieldErrors = extractFieldErrors(payload);
-          throw new PartnerApiError(
-            'VALIDATION_ERROR',
-            msg || 'Please review the submitted details and try again.',
-            { status: response.status, fieldErrors },
-          );
-        }
-        throw new PartnerApiError(
-          'SERVER_ERROR',
-          msg || `Server returned status ${response.status}.`,
-          { status: response.status, retryable: response.status >= 500 },
+        throw buildHttpError(
+          response,
+          payload,
+          path,
+          'Service is temporarily unavailable. Please try again shortly.',
         );
       }
 
@@ -148,7 +87,15 @@ export class PartnerHttpClient {
       if (error instanceof PartnerApiError) {
         throw error;
       }
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (options.signal?.aborted) {
+        throw new PartnerApiError('REQUEST_ABORTED', 'Request was cancelled.', {
+          retryable: false,
+        });
+      }
+      if (
+        timedOut ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
         throw new PartnerApiError(
           'TIMEOUT',
           'Connection timed out. Check your mobile network and retry.',
@@ -162,13 +109,14 @@ export class PartnerHttpClient {
       );
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener?.('abort', onExternalAbort);
     }
   }
 
   public async uploadFormData<T>(
     path: string,
     formData: FormData,
-    options: { token?: string | null; timeoutMs?: number } = {},
+    options: { token?: string | null; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<T> {
     if (!this.baseUrl) {
       throw new PartnerApiError(
@@ -176,12 +124,20 @@ export class PartnerHttpClient {
         'Appuge Partner live API URL is not configured in this environment.',
       );
     }
+    if (options.signal?.aborted) {
+      throw new PartnerApiError('REQUEST_ABORTED', 'Request was cancelled.', {
+        retryable: false,
+      });
+    }
 
     const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      options.timeoutMs ?? Math.max(this.defaultTimeoutMs, 30000),
-    );
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener?.('abort', onExternalAbort);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, options.timeoutMs ?? Math.max(this.defaultTimeoutMs, 30000));
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -204,58 +160,11 @@ export class PartnerHttpClient {
       const payload = text ? safeJsonParse(text) : null;
 
       if (!response.ok) {
-        const msg = extractErrorMessage(payload);
-        if (response.status === 401) {
-          throw new PartnerApiError(
-            'UNAUTHORIZED',
-            msg || 'Session expired. Please sign in again.',
-            { status: 401 },
-          );
-        }
-        if (response.status === 403) {
-          throw new PartnerApiError(
-            'FORBIDDEN_ROLE',
-            msg || `Access denied (${path}). Please contact support.`,
-            { status: 403 },
-          );
-        }
-        if (response.status === 409) {
-          throw new PartnerApiError(
-            'CONFLICT',
-            msg ||
-              'An account with this phone number or email already exists. Please sign in instead.',
-            { status: 409 },
-          );
-        }
-        if (response.status === 429) {
-          const retryAfterSeconds = parseRetryAfterSeconds(
-            response.headers?.get?.('retry-after'),
-            payload,
-          );
-          throw new PartnerApiError(
-            'RATE_LIMITED',
-            msg || 'Too many attempts. Please wait before trying again.',
-            { status: 429, retryable: true, retryAfterSeconds },
-          );
-        }
-        if (response.status === 413) {
-          throw new PartnerApiError(
-            'VALIDATION_ERROR',
-            'File is too large for upload. Please choose a smaller file.',
-            { status: 413 },
-          );
-        }
-        if (response.status === 400 || response.status === 422) {
-          throw new PartnerApiError(
-            'VALIDATION_ERROR',
-            msg || 'Please review the submitted files and details and try again.',
-            { status: response.status, fieldErrors: extractFieldErrors(payload) },
-          );
-        }
-        throw new PartnerApiError(
-          'SERVER_ERROR',
-          msg || 'Unable to upload right now. Please try again.',
-          { status: response.status, retryable: response.status >= 500 },
+        throw buildHttpError(
+          response,
+          payload,
+          path,
+          'Unable to upload right now. Please try again.',
         );
       }
 
@@ -264,7 +173,12 @@ export class PartnerHttpClient {
       if (err instanceof PartnerApiError) {
         throw err;
       }
-      if (err instanceof Error && err.name === 'AbortError') {
+      if (options.signal?.aborted) {
+        throw new PartnerApiError('REQUEST_ABORTED', 'Request was cancelled.', {
+          retryable: false,
+        });
+      }
+      if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
         throw new PartnerApiError(
           'TIMEOUT',
           'Photo upload timed out. Check your connection and try again.',
@@ -278,8 +192,189 @@ export class PartnerHttpClient {
       );
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener?.('abort', onExternalAbort);
     }
   }
+}
+
+function extractRequestId(
+  response: Response,
+  payload: Record<string, any> | null,
+): string | undefined {
+  const headerId =
+    response.headers?.get?.('x-request-id') ||
+    response.headers?.get?.('x-correlation-id');
+  if (typeof headerId === 'string' && headerId.trim()) {
+    return headerId.trim();
+  }
+  const bodyId = payload?.requestId ?? payload?.correlationId;
+  if (typeof bodyId === 'string' && bodyId.trim()) {
+    return bodyId.trim();
+  }
+  return undefined;
+}
+
+function buildHttpError(
+  response: Response,
+  payload: Record<string, any> | null,
+  path: string,
+  serverFallbackMessage: string,
+): PartnerApiError {
+  const rawMsg = extractErrorMessage(payload);
+  const backendCode =
+    payload && typeof payload.code === 'string' && payload.code.trim()
+      ? payload.code.trim()
+      : undefined;
+  const requestId = extractRequestId(response, payload);
+  const isOtpEndpoint = path.includes('/otp/');
+  const isLoginEndpoint = path.includes('/login');
+
+  if (response.status === 401) {
+    const fallback401 = isOtpEndpoint
+      ? 'Invalid or expired verification code. Please check the code or resend OTP.'
+      : isLoginEndpoint
+        ? 'Invalid phone/email or password.'
+        : 'Session expired. Please sign in again.';
+    return new PartnerApiError(
+      'UNAUTHORIZED',
+      sanitizeBackendErrorMessage({
+        rawMessage: rawMsg,
+        fallback: fallback401,
+        status: 401,
+        backendCode,
+        requestId,
+        isOtpEndpoint,
+      }),
+      { status: 401, backendCode, requestId },
+    );
+  }
+
+  if (response.status === 403) {
+    return new PartnerApiError(
+      'FORBIDDEN_ROLE',
+      sanitizeBackendErrorMessage({
+        rawMessage: rawMsg,
+        fallback: 'Access denied. Please contact support.',
+        status: 403,
+        backendCode,
+        requestId,
+        isOtpEndpoint,
+      }),
+      { status: 403, backendCode, requestId },
+    );
+  }
+
+  if (response.status === 429) {
+    const retryAfterSeconds = parseRetryAfterSeconds(
+      response.headers?.get?.('retry-after'),
+      payload,
+    );
+    return new PartnerApiError(
+      'RATE_LIMITED',
+      sanitizeBackendErrorMessage({
+        rawMessage: rawMsg,
+        fallback: retryAfterSeconds
+          ? `Too many attempts. Please wait ${retryAfterSeconds} seconds before trying again.`
+          : 'Too many attempts. Please wait a minute before trying again.',
+        status: 429,
+        backendCode,
+        requestId,
+        retryAfterSeconds,
+        isOtpEndpoint,
+      }),
+      {
+        status: 429,
+        backendCode,
+        requestId,
+        retryable: true,
+        retryAfterSeconds,
+      },
+    );
+  }
+
+  if (response.status === 409) {
+    if (backendCode === 'ALREADY_CLAIMED') {
+      return new PartnerApiError(
+        'ALREADY_CLAIMED',
+        'Another verified partner has just accepted this request.',
+        { status: 409, backendCode, requestId },
+      );
+    }
+    if (backendCode === 'REQUEST_EXPIRED') {
+      return new PartnerApiError(
+        'REQUEST_EXPIRED',
+        'The response window for this booking request has expired.',
+        { status: 409, backendCode, requestId },
+      );
+    }
+    if (path.includes('booking') || backendCode === 'STALE_BOOKING_CONFLICT') {
+      return new PartnerApiError(
+        'STALE_BOOKING_CONFLICT',
+        sanitizeBackendErrorMessage({
+          rawMessage: rawMsg,
+          fallback: 'This booking changed on the server. Refreshing latest status.',
+          status: 409,
+          backendCode,
+          requestId,
+        }),
+        { status: 409, backendCode, requestId, retryable: true },
+      );
+    }
+    return new PartnerApiError(
+      'CONFLICT',
+      sanitizeBackendErrorMessage({
+        rawMessage: rawMsg,
+        fallback:
+          'An account with this phone number or email already exists. Please sign in instead.',
+        status: 409,
+        backendCode,
+        requestId,
+      }),
+      { status: 409, backendCode, requestId },
+    );
+  }
+
+  if (response.status === 413) {
+    return new PartnerApiError(
+      'VALIDATION_ERROR',
+      'File is too large for upload. Please choose a smaller file.',
+      { status: 413, backendCode, requestId },
+    );
+  }
+
+  if (response.status === 422 || response.status === 400) {
+    const fieldErrors = extractFieldErrors(payload);
+    return new PartnerApiError(
+      'VALIDATION_ERROR',
+      sanitizeBackendErrorMessage({
+        rawMessage: rawMsg,
+        fallback: 'Please review the submitted details and try again.',
+        status: response.status,
+        backendCode,
+        requestId,
+        isOtpEndpoint,
+      }),
+      { status: response.status, backendCode, requestId, fieldErrors },
+    );
+  }
+
+  return new PartnerApiError(
+    'SERVER_ERROR',
+    sanitizeBackendErrorMessage({
+      rawMessage: rawMsg,
+      fallback: serverFallbackMessage,
+      status: response.status,
+      backendCode,
+      requestId,
+      isOtpEndpoint,
+    }),
+    {
+      status: response.status,
+      backendCode,
+      requestId,
+      retryable: response.status >= 500,
+    },
+  );
 }
 
 function safeJsonParse(raw: string): Record<string, any> | null {

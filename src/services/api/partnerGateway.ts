@@ -220,11 +220,20 @@ export interface PartnerBackendGateway {
   loginWithPassword?(
     phoneOrEmail: string,
     password: string,
-  ): Promise<{
-    session: PartnerSession;
-    profile: PartnerProfile;
-    applicationStatus: BackendApplicationStatus;
-  }>;
+  ): Promise<
+    | {
+        requiresOtp: true;
+        challengeId: string;
+        phone?: string;
+        message?: string;
+      }
+    | {
+        requiresOtp?: false;
+        session: PartnerSession;
+        profile: PartnerProfile;
+        applicationStatus: BackendApplicationStatus;
+      }
+  >;
   loginWithGoogleIdToken?(
     credential: string,
     mode?: 'login' | 'signup',
@@ -237,12 +246,25 @@ export interface PartnerBackendGateway {
       }
     | {
         needsRegistration?: false;
+        requiresOtp: true;
+        challengeId: string;
+        phone?: string;
+        message?: string;
+      }
+    | {
+        needsRegistration?: false;
+        requiresOtp?: false;
         session: PartnerSession;
         profile: PartnerProfile;
         applicationStatus: BackendApplicationStatus;
       }
   >;
-  logoutSession?(session: PartnerSession): Promise<void>;
+  logoutSession?(session: PartnerSession): Promise<{ serverRevoked: boolean }>;
+  upgradeOnboardingSession?(session: PartnerSession): Promise<{
+    session: PartnerSession;
+    applicationStatus: BackendApplicationStatus;
+    message?: string;
+  }>;
   saveWizardStepProfile?(
     session: PartnerSession,
     payload: WizardProfileSavePayload,
@@ -501,11 +523,19 @@ interface BackendOtpVerifyResponse {
   success?: boolean;
   isNewUser?: boolean;
   token?: string;
+  accessToken?: string;
   refreshToken?: string;
+  sessionId?: string;
+  isOnboardingToken?: boolean;
+  pendingApproval?: boolean;
+  draft?: boolean;
+  applicationStatus?: string;
+  application?: { status?: string };
   phoneVerificationToken?: string;
   user?: {
     id: string;
     name?: string;
+    fullName?: string;
     email?: string;
     phone?: string;
     username?: string;
@@ -523,6 +553,33 @@ interface BackendOtpVerifyResponse {
   session?: PartnerSession;
   isNewPartner?: boolean;
   profile?: PartnerProfile | null;
+}
+
+export function resolveIsOnboardingToken(
+  res: {
+    isOnboardingToken?: boolean;
+    pendingApproval?: boolean;
+    draft?: boolean;
+    applicationStatus?: string;
+    application?: { status?: string };
+    session?: { isOnboardingToken?: boolean };
+  },
+  resolvedAppStatus?: BackendApplicationStatus,
+): boolean {
+  if (typeof res.isOnboardingToken === 'boolean') {
+    return res.isOnboardingToken;
+  }
+  if (typeof res.session?.isOnboardingToken === 'boolean') {
+    return res.session.isOnboardingToken;
+  }
+  if (res.pendingApproval === true || res.draft === true) {
+    return true;
+  }
+  if (resolvedAppStatus) {
+    return resolvedAppStatus !== 'verified';
+  }
+  const raw = res.applicationStatus || res.application?.status;
+  return mapApplicationStatus(raw) !== 'verified';
 }
 
 interface BackendAccountObject {
@@ -1669,22 +1726,34 @@ class HttpPartnerGateway implements PartnerBackendGateway {
         );
       }
       return {
-        session: res.session,
+        session: {
+          ...res.session,
+          sessionId: res.sessionId || res.session.sessionId,
+          isOnboardingToken: resolveIsOnboardingToken(
+            res,
+            res.profile?.applicationStatus
+              ? mapApplicationStatus(res.profile.applicationStatus)
+              : undefined,
+          ),
+        },
         isNewPartner: Boolean(res.isNewPartner),
         profile: res.profile ?? null,
       };
     }
 
-    if (!res.token && res.phoneVerificationToken) {
+    const token = res.token || res.accessToken;
+    if (!token && res.phoneVerificationToken) {
       const pendingSession: PartnerSession = {
         accessToken: '',
         refreshToken: '',
+        sessionId: res.sessionId,
         partnerId: res.user?.id || `pending-${Date.now()}`,
         phone: res.user?.phone || params.phone,
         role: 'PARTNER_NANNY',
         mode: 'LIVE',
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         isNewUser: true,
+        isOnboardingToken: true,
         user: res.user,
       };
       return {
@@ -1696,7 +1765,7 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       };
     }
 
-    if (!res.token || !res.user) {
+    if (!token || !res.user) {
       throw new PartnerApiError(
         'SERVER_ERROR',
         res.message || 'Unexpected verification response from server.',
@@ -1712,15 +1781,19 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     }
 
     const session: PartnerSession = {
-      accessToken: res.token,
+      accessToken: token,
       refreshToken: res.refreshToken || '',
+      sessionId: res.sessionId,
       partnerId: res.user.id,
       phone: res.user.phone || params.phone,
       role: 'PARTNER_NANNY',
       mode: 'LIVE',
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       isNewUser: Boolean(res.isNewUser),
-      user: res.user,
+      user: {
+        ...res.user,
+        name: res.user.fullName || res.user.name,
+      },
       location: res.location,
     };
 
@@ -1734,11 +1807,15 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       locality: params.locality,
     });
 
+    const isOnboardingToken = resolveIsOnboardingToken(res, meState.applicationStatus);
     const isNewPartner =
       Boolean(res.isNewUser) || meState.applicationStatus === 'incomplete';
 
     return {
-      session,
+      session: {
+        ...session,
+        isOnboardingToken,
+      },
       isNewPartner,
       profile: meState.profile,
       applicationStatus: meState.applicationStatus,
@@ -1843,6 +1920,12 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       token?: string;
       accessToken?: string;
       refreshToken?: string;
+      sessionId?: string;
+      isOnboardingToken?: boolean;
+      pendingApproval?: boolean;
+      draft?: boolean;
+      applicationStatus?: string;
+      application?: { status?: string };
       user?: BackendOtpVerifyResponse['user'];
       session?: PartnerSession;
     }>(LIVE_API_PATHS.partnerAuth.register, formData);
@@ -1855,12 +1938,19 @@ class HttpPartnerGateway implements PartnerBackendGateway {
         session: {
           accessToken: token,
           refreshToken: res.refreshToken || res.session?.refreshToken || '',
+          sessionId: res.sessionId || res.session?.sessionId,
           partnerId: resolvedUser.id,
           phone: resolvedUser.phone || params.phone,
           role: 'PARTNER_NANNY',
           mode: 'LIVE',
           expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-          isOnboardingToken: true,
+          isOnboardingToken: resolveIsOnboardingToken({
+            ...res,
+            isOnboardingToken:
+              typeof res.isOnboardingToken === 'boolean'
+                ? res.isOnboardingToken
+                : true,
+          }),
           user: resolvedUser,
         },
       };
@@ -1892,6 +1982,10 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       token?: string;
       accessToken?: string;
       refreshToken?: string;
+      sessionId?: string;
+      isOnboardingToken?: boolean;
+      pendingApproval?: boolean;
+      draft?: boolean;
       applicationStatus?: string;
       application?: { status?: string };
       user?: BackendOtpVerifyResponse['user'];
@@ -1916,17 +2010,24 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     const session: PartnerSession = {
       accessToken: token,
       refreshToken: res.refreshToken || res.session?.refreshToken || '',
+      sessionId: res.sessionId || res.session?.sessionId,
       partnerId: resolvedUser?.id || res.session?.partnerId || `nanny-${Date.now()}`,
       phone: resolvedUser?.phone || params.phone.trim(),
       role: 'PARTNER_NANNY',
       mode: 'LIVE',
       expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
       isNewUser: true,
-      isOnboardingToken: mappedStatus !== 'verified',
+      isOnboardingToken: resolveIsOnboardingToken(res, mappedStatus),
       user: resolvedUser
         ? {
             id: resolvedUser.id || '',
-            name: resolvedUser.name || params.fullName.trim(),
+            name:
+              ('fullName' in resolvedUser &&
+              typeof resolvedUser.fullName === 'string'
+                ? resolvedUser.fullName
+                : undefined) ||
+              resolvedUser.name ||
+              params.fullName.trim(),
             email: resolvedUser.email || params.email.trim(),
             phone: resolvedUser.phone || params.phone.trim(),
             role: resolvedUser.role || 'nanny',
@@ -1950,15 +2051,32 @@ class HttpPartnerGateway implements PartnerBackendGateway {
   public async loginWithPassword(
     phoneOrEmail: string,
     password: string,
-  ): Promise<{
-    session: PartnerSession;
-    profile: PartnerProfile;
-    applicationStatus: BackendApplicationStatus;
-  }> {
+  ): Promise<
+    | {
+        requiresOtp: true;
+        challengeId: string;
+        phone?: string;
+        message?: string;
+      }
+    | {
+        requiresOtp?: false;
+        session: PartnerSession;
+        profile: PartnerProfile;
+        applicationStatus: BackendApplicationStatus;
+      }
+  > {
     const res = await this.http.request<{
       token?: string;
       accessToken?: string;
       refreshToken?: string;
+      sessionId?: string;
+      requiresOtp?: boolean;
+      mfaRequired?: boolean;
+      challengeId?: string;
+      message?: string;
+      isOnboardingToken?: boolean;
+      pendingApproval?: boolean;
+      draft?: boolean;
       applicationStatus?: string;
       application?: { status?: string };
       user?: {
@@ -1974,6 +2092,15 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       body: { phoneOrEmail: phoneOrEmail.trim(), password },
     });
 
+    if ((res.requiresOtp || res.mfaRequired) && res.challengeId && !res.token && !res.accessToken) {
+      return {
+        requiresOtp: true,
+        challengeId: res.challengeId,
+        phone: res.user?.phone,
+        message: res.message,
+      };
+    }
+
     const token = res.token || res.accessToken;
     if (!token) {
       throw new PartnerApiError(
@@ -1983,11 +2110,21 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       );
     }
 
+    const backendRole = (res.user?.role || '').toLowerCase();
+    if (backendRole && backendRole !== 'nanny' && backendRole !== 'partner') {
+      throw new PartnerApiError(
+        'FORBIDDEN_ROLE',
+        'This account is not registered as a Nanny Partner account.',
+        { status: 403 },
+      );
+    }
+
     const baseSession: PartnerSession = {
       partnerId: res.user?.id || `nanny-${Date.now()}`,
       phone: res.user?.phone || phoneOrEmail.trim(),
       accessToken: token,
       refreshToken: res.refreshToken || '',
+      sessionId: res.sessionId,
       role: 'PARTNER_NANNY',
       expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
       mode: 'LIVE',
@@ -2003,11 +2140,12 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     };
 
     const meState = await this.fetchNannyMeBestEffort(baseSession);
-    const isVerified = meState.applicationStatus === 'verified';
+    void this.registerPushTokenBestEffort(baseSession);
     return {
+      requiresOtp: false,
       session: {
         ...baseSession,
-        isOnboardingToken: !isVerified,
+        isOnboardingToken: resolveIsOnboardingToken(res, meState.applicationStatus),
       },
       profile: meState.profile,
       applicationStatus: meState.applicationStatus,
@@ -2026,6 +2164,14 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       }
     | {
         needsRegistration?: false;
+        requiresOtp: true;
+        challengeId: string;
+        phone?: string;
+        message?: string;
+      }
+    | {
+        needsRegistration?: false;
+        requiresOtp?: false;
         session: PartnerSession;
         profile: PartnerProfile;
         applicationStatus: BackendApplicationStatus;
@@ -2035,6 +2181,16 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       token?: string;
       accessToken?: string;
       refreshToken?: string;
+      sessionId?: string;
+      requiresOtp?: boolean;
+      mfaRequired?: boolean;
+      challengeId?: string;
+      message?: string;
+      isOnboardingToken?: boolean;
+      pendingApproval?: boolean;
+      draft?: boolean;
+      applicationStatus?: string;
+      application?: { status?: string };
       needsRegistration?: boolean;
       googleSignupToken?: string;
       user?: {
@@ -2059,6 +2215,15 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       };
     }
 
+    if ((res.requiresOtp || res.mfaRequired) && res.challengeId && !res.token && !res.accessToken) {
+      return {
+        requiresOtp: true,
+        challengeId: res.challengeId,
+        phone: res.user?.phone,
+        message: res.message,
+      };
+    }
+
     const token = res.token || res.accessToken;
     if (!token) {
       throw new PartnerApiError(
@@ -2067,11 +2232,21 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       );
     }
 
+    const backendRole = (res.user?.role || '').toLowerCase();
+    if (backendRole && backendRole !== 'nanny' && backendRole !== 'partner') {
+      throw new PartnerApiError(
+        'FORBIDDEN_ROLE',
+        'This Google account is not registered as a Nanny Partner account.',
+        { status: 403 },
+      );
+    }
+
     const baseSession: PartnerSession = {
       partnerId: res.user?.id || `google-${Date.now()}`,
       phone: res.user?.phone || '',
       accessToken: token,
       refreshToken: res.refreshToken || '',
+      sessionId: res.sessionId,
       role: 'PARTNER_NANNY',
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       mode: 'LIVE',
@@ -2087,27 +2262,113 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     };
 
     const meState = await this.fetchNannyMeBestEffort(baseSession);
-    const isVerified = meState.applicationStatus === 'verified';
+    void this.registerPushTokenBestEffort(baseSession);
     return {
       needsRegistration: false,
+      requiresOtp: false,
       session: {
         ...baseSession,
-        isOnboardingToken: !isVerified,
+        isOnboardingToken: resolveIsOnboardingToken(res, meState.applicationStatus),
       },
       profile: meState.profile,
       applicationStatus: meState.applicationStatus,
     };
   }
 
-  public async logoutSession(session: PartnerSession): Promise<void> {
+  public async upgradeOnboardingSession(session: PartnerSession): Promise<{
+    session: PartnerSession;
+    applicationStatus: BackendApplicationStatus;
+    message?: string;
+  }> {
     if (!session.accessToken) {
-      return;
+      throw new PartnerApiError(
+        'UNAUTHORIZED',
+        'Missing session token for upgrade.',
+        { status: 401 },
+      );
     }
-    await this.http.request(LIVE_API_PATHS.partnerAuth.logout, {
+    const res = await this.http.request<{
+      success?: boolean;
+      upgraded?: boolean;
+      token?: string;
+      accessToken?: string;
+      refreshToken?: string;
+      sessionId?: string;
+      user?: {
+        id?: string;
+        phone?: string;
+        email?: string;
+        fullName?: string;
+        name?: string;
+        role?: string;
+      };
+      application?: { status?: string };
+      applicationStatus?: string;
+      message?: string;
+    }>(LIVE_API_PATHS.nannyAuth.upgradeSession, {
       method: 'POST',
       token: session.accessToken,
-      timeoutMs: 2500,
+      body: {},
     });
+
+    const nextToken = res.token || res.accessToken;
+    if (res.upgraded === false || !nextToken) {
+      throw new PartnerApiError(
+        'SERVER_ERROR',
+        res.message || 'Unable to activate your approved session.',
+      );
+    }
+
+    const mappedStatus = mapApplicationStatus(
+      res.application?.status || res.applicationStatus || 'verified',
+    );
+    const nextUser = res.user
+      ? {
+          id: res.user.id || session.partnerId,
+          name: res.user.fullName || res.user.name || session.user?.name,
+          email: res.user.email || session.user?.email,
+          phone: res.user.phone || session.phone,
+          role: res.user.role || session.user?.role || 'nanny',
+        }
+      : session.user;
+
+    const upgradedSession: PartnerSession = {
+      ...session,
+      partnerId: nextUser?.id || session.partnerId,
+      phone: nextUser?.phone || session.phone,
+      accessToken: nextToken,
+      refreshToken: res.refreshToken ?? session.refreshToken,
+      sessionId: res.sessionId || session.sessionId,
+      isOnboardingToken: mappedStatus !== 'verified',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      user: nextUser,
+    };
+
+    return {
+      session: upgradedSession,
+      applicationStatus: mappedStatus,
+      message: res.message,
+    };
+  }
+
+  public async logoutSession(
+    session: PartnerSession,
+  ): Promise<{ serverRevoked: boolean }> {
+    if (!session.accessToken) {
+      return { serverRevoked: false };
+    }
+    const res = await this.http.request<{ success?: boolean } | null>(
+      LIVE_API_PATHS.partnerAuth.logout,
+      {
+        method: 'POST',
+        token: session.accessToken,
+        body: session.refreshToken
+          ? { refreshToken: session.refreshToken }
+          : {},
+        timeoutMs: 2500,
+      },
+    );
+    return { serverRevoked: res?.success !== false };
   }
 
   public async saveWizardStepProfile(
@@ -2271,17 +2532,37 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     session: PartnerSession,
     notificationId: string,
   ): Promise<void> {
-    await this.http.request(LIVE_API_PATHS.notifications.markRead(notificationId), {
-      method: 'PUT',
-      token: session.accessToken,
-    });
+    const res = await this.http.request<{ success?: boolean; message?: string } | null>(
+      LIVE_API_PATHS.notifications.markRead(notificationId),
+      {
+        method: 'PUT',
+        token: session.accessToken,
+      },
+    );
+    if (res && typeof res === 'object' && res.success === false) {
+      throw new PartnerApiError(
+        'SERVER_ERROR',
+        res.message || 'Unable to mark notification as read.',
+        { retryable: true },
+      );
+    }
   }
 
   public async markAllNotificationsRead(session: PartnerSession): Promise<void> {
-    await this.http.request(LIVE_API_PATHS.notifications.readAll, {
-      method: 'PUT',
-      token: session.accessToken,
-    });
+    const res = await this.http.request<{ success?: boolean; message?: string } | null>(
+      LIVE_API_PATHS.notifications.readAll,
+      {
+        method: 'PUT',
+        token: session.accessToken,
+      },
+    );
+    if (res && typeof res === 'object' && res.success === false) {
+      throw new PartnerApiError(
+        'SERVER_ERROR',
+        res.message || 'Unable to mark all notifications as read.',
+        { retryable: true },
+      );
+    }
   }
 
   private async registerPushTokenBestEffort(
@@ -2467,7 +2748,9 @@ class HttpPartnerGateway implements PartnerBackendGateway {
         ).filter(isChildcareBooking),
         managedBookings: extractArrayPayload<ManagedBooking>(data.managedBookings),
         incidents: extractArrayPayload<NannyIncident>(data.incidents),
-        notifications: extractArrayPayload<PartnerNotification>(data.notifications),
+        notifications: extractArrayPayload<unknown>(data.notifications)
+          .map(normalizeNotificationItem)
+          .filter((item): item is PartnerNotification => item !== null),
       };
     } catch (err) {
       if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
@@ -2497,7 +2780,9 @@ class HttpPartnerGateway implements PartnerBackendGateway {
           : Promise.resolve([]),
       ]);
       const bookingsList = extractArrayPayload<any>(rawBookings);
-      const notificationsList = extractArrayPayload<PartnerNotification>(rawNotifications);
+      const notificationsList = extractArrayPayload<unknown>(rawNotifications)
+        .map(normalizeNotificationItem)
+        .filter((item): item is PartnerNotification => item !== null);
       const supportList = extractArrayPayload<NannyIncident>(rawSupport);
       const fallbackEnquiries: CustomerEnquiry[] = bookingsList.filter(
         item =>
@@ -3756,6 +4041,10 @@ class DemoSandboxGateway implements PartnerBackendGateway {
 
   public clearCache(): void {
     // DemoSandboxGateway uses in-memory fixtures for the active test/demo session.
+  }
+
+  public async logoutSession(): Promise<{ serverRevoked: boolean }> {
+    return { serverRevoked: true };
   }
 
   public async approveCurrentDemoAccount(
@@ -5600,6 +5889,93 @@ class DemoSandboxGateway implements PartnerBackendGateway {
 
 function delay(ms: number) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
+
+function normalizeNotificationCategory(raw: unknown): PartnerNotification['category'] {
+  if (typeof raw !== 'string') {
+    return 'ACCOUNT';
+  }
+  const upper = raw.trim().toUpperCase();
+  if (
+    upper === 'ENQUIRY' ||
+    upper === 'VERIFICATION' ||
+    upper === 'SUBSCRIPTION' ||
+    upper === 'ACCOUNT'
+  ) {
+    return upper;
+  }
+  if (upper.includes('ENQUIR') || upper.includes('BOOKING')) {
+    return 'ENQUIRY';
+  }
+  if (upper.includes('VERIF') || upper.includes('KYC') || upper.includes('APPROV')) {
+    return 'VERIFICATION';
+  }
+  if (upper.includes('SUB') || upper.includes('PAYMENT') || upper.includes('MEMBERSHIP')) {
+    return 'SUBSCRIPTION';
+  }
+  return 'ACCOUNT';
+}
+
+function normalizeNotificationItem(raw: unknown): PartnerNotification | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const category = normalizeNotificationCategory(obj.category ?? obj.type);
+  const title =
+    typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim()
+      : 'Notification';
+  const body =
+    typeof obj.body === 'string'
+      ? obj.body
+      : typeof obj.message === 'string'
+        ? obj.message
+        : '';
+  const id =
+    typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim()
+      : `notif-${title.slice(0, 12)}-${String(obj.createdAt ?? '')}`;
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim()
+      ? obj.createdAt
+      : typeof obj.created_at === 'string' && obj.created_at.trim()
+        ? obj.created_at
+        : new Date().toISOString();
+  const rawTarget =
+    typeof obj.targetScreen === 'string' ? obj.targetScreen.toUpperCase() : undefined;
+  const targetScreen: PartnerNotification['targetScreen'] =
+    rawTarget === 'ENQUIRIES' ||
+    rawTarget === 'VERIFICATION' ||
+    rawTarget === 'SUBSCRIPTION' ||
+    rawTarget === 'HOME'
+      ? rawTarget
+      : category === 'VERIFICATION'
+        ? 'VERIFICATION'
+        : category === 'SUBSCRIPTION'
+          ? 'SUBSCRIPTION'
+          : category === 'ENQUIRY'
+            ? 'ENQUIRIES'
+            : 'HOME';
+
+  const rawReadFlag = obj.isRead ?? obj.is_read ?? obj.read;
+  const readTimestamp = obj.readAt ?? obj.read_at;
+  const isRead =
+    typeof rawReadFlag === 'boolean'
+      ? rawReadFlag
+      : typeof readTimestamp === 'string'
+        ? readTimestamp.trim().length > 0
+        : Boolean(rawReadFlag ?? readTimestamp);
+
+  return {
+    id,
+    category,
+    title,
+    body,
+    createdAt,
+    isRead,
+    targetScreen,
+  };
 }
 
 function deepClone<T>(val: T): T {

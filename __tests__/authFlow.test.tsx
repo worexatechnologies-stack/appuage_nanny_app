@@ -91,6 +91,7 @@ describe('Login & Logout Flow', () => {
       const initialText = collectText(tree!);
       expect(ctxRef!.phase).toBe('AUTH');
       expect(initialText).toContain('Welcome Back');
+      expect(initialText).not.toContain('Send OTP');
       expect(initialText).not.toContain('Welcome to Appuge Care');
 
       const googleBtn = tree!.root.findByProps({ testID: 'google-login-btn' });
@@ -186,6 +187,92 @@ describe('Login & Logout Flow', () => {
       expect(ctxRef!.phase).toBe('AUTH');
       expect(ctxRef!.authMode).toBe('LOGIN');
       expect(ctxRef!.bannerMessage?.text).toContain('Signed out successfully');
+    } finally {
+      await act(async () => {
+        tree?.unmount();
+      });
+    }
+  });
+
+  test('Mobile Number login uses password instead of OTP', async () => {
+    let ctxRef: ReturnType<typeof usePartner> | null = null;
+    const SpyConsumer: React.FC = () => {
+      const ctx = usePartner();
+      ctxRef = ctx;
+      if (ctx.phase === 'BOOTING') return null;
+      return <PhoneAuthScreen />;
+    };
+
+    jest.spyOn(localPreferenceStorage, 'hasSeenOnboarding').mockResolvedValue(true);
+    jest.spyOn(secureAuthStorage, 'loadSession').mockResolvedValue(null);
+    jest.spyOn(secureAuthStorage, 'saveSession').mockResolvedValue(undefined);
+
+    mockRequestFn.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/partner/auth/login') {
+        return {
+          token: 'pw-access-token',
+          refreshToken: 'pw-refresh-token',
+          user: {
+            id: 'nanny-pw-1',
+            fullName: 'Pavan Test',
+            phone: '+917483876831',
+            role: 'nanny',
+          },
+        };
+      }
+      if (path === '/api/v1/nanny/me') {
+        return {
+          hasApplication: true,
+          applicationStatus: 'verified',
+          accountActive: true,
+          application: {
+            id: 'app-pw-1',
+            status: 'verified',
+            fullName: 'Pavan Test',
+            phone: '+917483876831',
+            city: 'Bengaluru',
+          },
+        };
+      }
+      return {};
+    });
+
+    let tree: ReactTestRenderer.ReactTestRenderer | undefined;
+    try {
+      await act(async () => {
+        tree = ReactTestRenderer.create(
+          <PartnerProvider>
+            <SpyConsumer />
+          </PartnerProvider>,
+        );
+      });
+
+      const phoneInput = tree!.root.findByProps({ testID: 'mobile-login-input' });
+      const passwordInput = tree!.root.findByProps({ testID: 'login-password-input' });
+      const loginBtn = tree!.root.findByProps({ testID: 'mobile-login-btn' });
+
+      await act(async () => {
+        phoneInput.props.onChangeText('7483876831');
+        passwordInput.props.onChangeText('Secret@123');
+      });
+
+      await act(async () => {
+        await loginBtn.props.onPress();
+      });
+
+      expect(mockRequestFn).toHaveBeenCalledWith(
+        '/api/v1/partner/auth/login',
+        expect.objectContaining({
+          method: 'POST',
+          body: { phoneOrEmail: '+917483876831', password: 'Secret@123' },
+        }),
+      );
+      expect(mockRequestFn).not.toHaveBeenCalledWith(
+        '/api/v1/partner/auth/otp/request',
+        expect.anything(),
+      );
+      expect(ctxRef!.phase).toBe('MAIN');
+      expect(ctxRef!.session?.accessToken).toBe('pw-access-token');
     } finally {
       await act(async () => {
         tree?.unmount();

@@ -701,6 +701,7 @@ export interface AuthLocationSummary {
 export interface PartnerSession {
   accessToken: string;
   refreshToken: string;
+  sessionId?: string;
   partnerId: string;
   phone: string;
   role: PartnerRole;

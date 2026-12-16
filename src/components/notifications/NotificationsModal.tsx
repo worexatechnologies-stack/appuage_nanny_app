@@ -39,7 +39,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   } = usePartner();
 
   const [refreshing, setRefreshing] = useState(false);
-  const [locallyReadIds, setLocallyReadIds] = useState<Record<string, boolean>>({});
+  const [markingAllRead, setMarkingAllRead] = useState(false);
+  const [locallyReadEnquiryIds, setLocallyReadEnquiryIds] = useState<
+    Record<string, boolean>
+  >({});
   const [tab, setTab] = useState<'ALL' | 'UNREAD'>('ALL');
 
   const mergedNotifications = useMemo<PartnerNotification[]>(() => {
@@ -54,18 +57,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           title: `New Booking Request: ${e.careCategory}`,
           body: `${e.dateText} · ${e.timeText} · ${e.approximateLocality}`,
           createdAt: e.createdAt || 'Just now',
-          isRead: Boolean(locallyReadIds[id]),
+          isRead: Boolean(locallyReadEnquiryIds[id]),
           targetScreen: 'ENQUIRIES',
         };
       });
-    return [
-      ...enquiryNotifs,
-      ...notifications.map(n => ({
-        ...n,
-        isRead: Boolean(n.isRead || locallyReadIds[n.id]),
-      })),
-    ];
-  }, [enquiries, notifications, locallyReadIds]);
+    return [...enquiryNotifs, ...notifications];
+  }, [enquiries, notifications, locallyReadEnquiryIds]);
 
   const unreadCount = useMemo(
     () => mergedNotifications.filter(n => !n.isRead).length,
@@ -89,19 +86,28 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     }
   };
 
-  const handleMarkAllRead = () => {
-    const nextRead: Record<string, boolean> = {};
+  const handleMarkAllRead = async () => {
+    if (markingAllRead) {
+      return;
+    }
+    const nextEnquiryRead: Record<string, boolean> = {};
     const apiIds: string[] = [];
     mergedNotifications.forEach(n => {
-      nextRead[n.id] = true;
-      if (!n.id.startsWith('enq-notif-') && !n.isRead) {
+      if (n.id.startsWith('enq-notif-')) {
+        nextEnquiryRead[n.id] = true;
+      } else if (!n.isRead) {
         apiIds.push(n.id);
       }
     });
+    setLocallyReadEnquiryIds(prev => ({ ...prev, ...nextEnquiryRead }));
     if (apiIds.length > 0) {
-      markAllNotificationsRead(apiIds);
+      setMarkingAllRead(true);
+      try {
+        await markAllNotificationsRead(apiIds);
+      } finally {
+        setMarkingAllRead(false);
+      }
     }
-    setLocallyReadIds(prev => ({ ...prev, ...nextRead }));
   };
 
   return (
@@ -185,9 +191,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             <NotificationRow
               item={item}
               onPress={() => {
-                setLocallyReadIds(prev => ({ ...prev, [item.id]: true }));
-                if (!item.id.startsWith('enq-notif-')) {
-                  markNotificationRead(item.id);
+                if (item.id.startsWith('enq-notif-')) {
+                  setLocallyReadEnquiryIds(prev => ({ ...prev, [item.id]: true }));
+                } else {
+                  void markNotificationRead(item.id);
                 }
                 onClose();
                 onRouteNotification(item);

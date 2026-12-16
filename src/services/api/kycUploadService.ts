@@ -1,5 +1,5 @@
 import { PARTNER_ENV_CONFIG } from './config';
-import { PartnerApiError } from './errors';
+import { PartnerApiError, getSafeErrorMessage } from './errors';
 import { LIVE_API_PATHS } from './liveApiEndpoints';
 import { localPreferenceStorage } from '../secureAuthStorage';
 import { extractErrorMessage, parseRetryAfterSeconds } from './httpClient';
@@ -433,7 +433,7 @@ export async function flushPendingKycUploads(accessToken: string): Promise<{
       pendingKycQueue.delete(docType);
       uploaded.push(docType);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Upload failed';
+      const message = getSafeErrorMessage(err, 'Upload failed');
       if (__DEV__) {
         console.warn('[KYC Upload] Failed:', { docType, message });
       }

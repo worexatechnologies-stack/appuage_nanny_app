@@ -301,6 +301,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     openReviewsModal,
     uploadProfilePhoto,
     needsPostApprovalRelogin,
+    sessionUpgradeState,
+    sessionUpgradeError,
     signOut,
   } = usePartner();
 
@@ -613,7 +615,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
 
         <GentleEntrance style={styles.stack}>
-          {needsPostApprovalRelogin ? (
+          {verifApproved &&
+          session?.isOnboardingToken &&
+          sessionUpgradeState !== 'relogin_required' &&
+          sessionUpgradeState !== 'not_approved' ? (
+            <View
+              style={{
+                backgroundColor: '#FAF4EB',
+                borderRadius: Radii.lg,
+                padding: Spacing.md,
+                borderWidth: 1,
+                borderColor: '#E5DCCD',
+                gap: 4,
+              }}
+              testID="profile-activating-approved-banner">
+              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: '#16281E' }}>
+                Activating approved account…
+              </Text>
+              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: '#2C4035' }}>
+                Syncing your verified partner session so pricing and booking features unlock automatically.
+              </Text>
+            </View>
+          ) : needsPostApprovalRelogin ? (
             <TouchableOpacity
               style={{
                 backgroundColor: '#EAF2EC',
@@ -629,10 +652,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               accessibilityRole="button"
               testID="profile-relogin-approved-banner">
               <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: '#16281E' }}>
-                Profile Approved — Sign In Again for Full Access
+                Profile Approved — Sign In to Complete Activation
               </Text>
               <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: '#2C4035' }}>
-                Tap here to sign out and sign back in to activate full booking & pricing features.
+                {sessionUpgradeError ||
+                  'Tap here to sign in again to activate full booking & pricing features.'}
               </Text>
             </TouchableOpacity>
           ) : null}
@@ -1025,18 +1049,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
           </SectionCard>
 
-          {/* 3.7 PROFESSIONAL RATES (ALL 10 INR RATES — LOCKED UNTIL APPROVED) */}
+          {/* 3.7 PROFESSIONAL RATES (ALL 10 INR RATES — LOCKED UNTIL APPROVED & FULL SESSION) */}
           <SectionCard
             title="Professional Rates"
             subtitle={
-              verifApproved
+              verifApproved && !session?.isOnboardingToken
                 ? 'All configured work arrangement rates'
-                : 'Rates and work arrangements unlock after Super Admin approval'
+                : verifApproved && session?.isOnboardingToken
+                  ? 'Activating approved account…'
+                  : 'Rates and work arrangements unlock after Super Admin approval'
             }
             icon={<IndianRupee size={17} color={PALETTE.forest} />}
-            actionLabel={verifApproved ? 'Edit Rates' : undefined}
-            onActionPress={verifApproved ? () => openEditorModal('pricing') : undefined}>
-            {verifApproved ? (
+            actionLabel={
+              verifApproved && !session?.isOnboardingToken
+                ? 'Edit Rates'
+                : undefined
+            }
+            onActionPress={
+              verifApproved && !session?.isOnboardingToken
+                ? () => openEditorModal('pricing')
+                : undefined
+            }>
+            {verifApproved && !session?.isOnboardingToken ? (
               <View style={styles.detailGrid}>
                 {rateItems.map(item => (
                   <View
@@ -1054,6 +1088,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     </Text>
                   </View>
                 ))}
+              </View>
+            ) : verifApproved && session?.isOnboardingToken ? (
+              <View style={styles.pendingBanner}>
+                <Clock size={14} color="#8C5B08" />
+                <Text style={styles.pendingBannerText}>
+                  {sessionUpgradeState === 'relogin_required'
+                    ? sessionUpgradeError ||
+                      'Please sign in again to activate rate editing.'
+                    : 'Activating approved account… Rate editing will unlock once session activation completes.'}
+                </Text>
               </View>
             ) : (
               <View style={styles.pendingBanner}>

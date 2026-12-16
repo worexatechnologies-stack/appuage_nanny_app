@@ -437,7 +437,11 @@ export const NotificationRow: React.FC<{
     },
   };
 
-  const vis = categoryVisuals[item.category];
+  const normalizedCategory =
+    typeof item.category === 'string'
+      ? (item.category.trim().toUpperCase() as NotificationCategory)
+      : 'ACCOUNT';
+  const vis = categoryVisuals[normalizedCategory] ?? categoryVisuals.ACCOUNT;
 
   return (
     <TouchableOpacity
@@ -445,21 +449,21 @@ export const NotificationRow: React.FC<{
       onPress={onPress}
       activeOpacity={0.82}
       accessibilityRole="button"
-      accessibilityLabel={`${item.title}. ${item.isRead ? '' : 'Unread.'}`}>
+      accessibilityLabel={`${item.title || 'Notification'}. ${item.isRead ? '' : 'Unread.'}`}>
       <View style={[styles.notifIconCircle, { backgroundColor: vis.bg }]}>
         {vis.icon}
       </View>
       <View style={{ flex: 1, gap: 3 }}>
         <View style={styles.notifTop}>
           <Text style={[Typography.bodyStrong, { flex: 1 }]} numberOfLines={1}>
-            {item.title}
+            {item.title || 'Notification'}
           </Text>
           <Text style={Typography.caption}>
-            {formatRelativeDateDisplay(item.createdAt)}
+            {item.createdAt ? formatRelativeDateDisplay(item.createdAt) : ''}
           </Text>
         </View>
         <Text style={Typography.caption} numberOfLines={2}>
-          {item.body}
+          {item.body || ''}
         </Text>
       </View>
       {!item.isRead ? <View style={styles.unreadDot} /> : null}

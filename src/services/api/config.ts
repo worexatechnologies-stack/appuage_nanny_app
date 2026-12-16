@@ -21,16 +21,23 @@ function readEnvString(key: string): string | null {
 }
 
 const DEFAULT_API_BASE_URL: string | null =
-  'https://minneapolis-closed-accessibility-cardiovascular.trycloudflare.com';
+  'https://lewis-misc-dog-dividend.trycloudflare.com';
+
+export const NANNY_LIVE_WS_PATH = '/api/v1/nannies/live';
 
 const API_BASE_URL: string | null =
   readEnvString('APPUGE_API_BASE_URL') ||
   readEnvString('API_BASE_URL') ||
   DEFAULT_API_BASE_URL;
 
-const WS_BASE_URL: string | null = API_BASE_URL
-  ? API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:')
-  : null;
+const WS_BASE_URL: string | null =
+  readEnvString('APPUGE_WS_URL') ||
+  readEnvString('WS_URL') ||
+  (API_BASE_URL
+    ? `${API_BASE_URL.replace(/\/+$/, '')
+        .replace(/^http:/i, 'ws:')
+        .replace(/^https:/i, 'wss:')}${NANNY_LIVE_WS_PATH}`
+    : null);
 
 export const APP_VERSION = '0.0.1';
 

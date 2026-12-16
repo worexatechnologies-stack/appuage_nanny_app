@@ -39,14 +39,25 @@ import {
 } from '../services/secureAuthStorage';
 import {
   OtpRequestResult,
+  PartnerBackendGateway,
   PartnerWorkspaceSnapshot,
   RegisterPartnerParams,
   WizardProfileSavePayload,
   demoSandboxGateway,
   getPartnerGateway,
+  resolveIsOnboardingToken,
 } from '../services/api/partnerGateway';
 import { DemoSandboxPreset } from '../data/demoFixtures';
-import { PartnerApiError } from '../services/api/errors';
+import {
+  APPROVED_RELOGIN_MESSAGE,
+  NANNY_NOT_APPROVED_MESSAGE,
+  PartnerApiError,
+  getSafeErrorMessage,
+  isNannyNotApprovedError,
+  isOnboardingScopeError,
+  isRecoverableNetworkError,
+  isSessionRevokedOrExpiredError,
+} from '../services/api/errors';
 import { PartnerHttpClient } from '../services/api/httpClient';
 import {
   BackendKycDocType,
@@ -72,6 +83,22 @@ const DEFAULT_NOTIFICATION_PREFS: NannyPreferences = {
   accountUpdates: true,
 };
 
+export type SessionUpgradeState =
+  | 'idle'
+  | 'upgrading'
+  | 'not_approved'
+  | 'relogin_required';
+
+function isProfileVerified(profile?: PartnerProfile | null): boolean {
+  if (!profile) {
+    return false;
+  }
+  if (profile.applicationStatus) {
+    return profile.applicationStatus === 'verified';
+  }
+  return profile.verification?.overallState === 'APPROVED';
+}
+
 export type AppPhase = 'BOOTING' | 'ONBOARDING' | 'AUTH' | 'REGISTRATION' | 'MAIN';
 
 export type AuthMode = 'LOGIN' | 'SIGNUP';
@@ -90,6 +117,10 @@ interface PartnerContextValue {
   session: PartnerSession | null;
   pendingSignup: PendingRegistrationAuth | null;
   needsPostApprovalRelogin: boolean;
+  sessionUpgradeState: SessionUpgradeState;
+  sessionUpgradeError: string | null;
+  isFullSessionReady: boolean;
+  retryApprovedSessionUpgrade: () => Promise<boolean>;
   profile: PartnerProfile | null;
   homeState: HomeWorkspaceState;
   isEligibleForEnquiries: boolean;
@@ -207,12 +238,24 @@ interface PartnerContextValue {
     >,
   ) => Promise<void>;
   cancelPendingSignup: () => Promise<void>;
-  loginWithPassword: (phoneOrEmail: string, password: string) => Promise<void>;
+  loginWithPassword: (
+    phoneOrEmail: string,
+    password: string,
+  ) => Promise<{
+    requiresOtp?: boolean;
+    challengeId?: string;
+    phone?: string;
+    message?: string;
+  } | void>;
   loginWithGoogle: (
     idToken: string,
     mode?: 'login' | 'signup',
   ) => Promise<{
     needsRegistration?: boolean;
+    requiresOtp?: boolean;
+    challengeId?: string;
+    phone?: string;
+    message?: string;
     googleSignupToken?: string;
     name?: string;
     email?: string;
@@ -330,10 +373,10 @@ interface PartnerContextValue {
   submitIncident: (
     incident: Omit<NannyIncident, 'id' | 'reportedBy' | 'status' | 'timestamp'>,
   ) => Promise<boolean>;
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: (ids?: string[]) => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: (ids?: string[]) => Promise<void>;
   simulateDemoIncomingEnquiry: () => void;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<{ serverRevoked: boolean; message: string }>;
 }
 
 const PartnerContext = createContext<PartnerContextValue | null>(null);
@@ -417,18 +460,69 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [selectedEnquiryIdFromNav, setSelectedEnquiryIdFromNav] = useState<
     string | null
   >(null);
+  const [sessionUpgradeState, setSessionUpgradeState] =
+    useState<SessionUpgradeState>('idle');
+  const [sessionUpgradeError, setSessionUpgradeError] = useState<string | null>(
+    null,
+  );
 
   const lockSetRef = useRef<Set<string>>(new Set());
   const availabilityUpdateInFlightRef = useRef(false);
   const signingOutRef = useRef(false);
-  const workspaceInFlightRef = useRef<{ key: string; promise: Promise<void> } | null>(
-    null,
+  const signOutInFlightRef = useRef<
+    Promise<{ serverRevoked: boolean; message: string }> | null
+  >(null);
+  const sessionEpochRef = useRef(0);
+  const authAbortControllerRef = useRef<AbortController | null>(null);
+  const refreshInFlightRef = useRef<{
+    refreshToken: string;
+    epoch: number;
+    promise: Promise<PartnerSession | null>;
+  } | null>(null);
+  const upgradeInFlightMapRef = useRef<Map<string, Promise<PartnerSession | null>>>(
+    new Map(),
   );
+  const consumedUpgradeTokensRef = useRef<Set<string>>(new Set());
+  const notApprovedTokensRef = useRef<Set<string>>(new Set());
+  const workspaceInFlightRef = useRef<{
+    key: string;
+    epoch: number;
+    promise: Promise<void>;
+  } | null>(null);
   const transientVerifiedPhoneRef = useRef<{
     phone: string;
     token: string;
     verifiedAtMs: number;
   } | null>(null);
+
+  const getActiveAuthSignal = useCallback((): AbortSignal | undefined => {
+    if (typeof AbortController === 'undefined') {
+      return undefined;
+    }
+    if (
+      !authAbortControllerRef.current ||
+      authAbortControllerRef.current.signal.aborted
+    ) {
+      authAbortControllerRef.current = new AbortController();
+    }
+    return authAbortControllerRef.current.signal;
+  }, []);
+
+  const bumpSessionEpochAndAbort = useCallback(() => {
+    sessionEpochRef.current += 1;
+    try {
+      authAbortControllerRef.current?.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    authAbortControllerRef.current =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    refreshInFlightRef.current = null;
+    workspaceInFlightRef.current = null;
+    upgradeInFlightMapRef.current.clear();
+    consumedUpgradeTokensRef.current.clear();
+    notApprovedTokensRef.current.clear();
+  }, []);
 
   const showBanner = useCallback(
     (tone: 'success' | 'error' | 'info', text: string) => {
@@ -488,52 +582,453 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     [],
   );
 
-  const tryRefreshSession = useCallback(
-    async (expiredSession: PartnerSession): Promise<PartnerSession | null> => {
-      if (expiredSession.mode !== 'LIVE' || !expiredSession.refreshToken) {
-        return null;
+  const persistSessionState = useCallback(
+    async (nextSession: PartnerSession, expectedEpoch?: number) => {
+      if (
+        (typeof expectedEpoch === 'number' &&
+          sessionEpochRef.current !== expectedEpoch) ||
+        signingOutRef.current
+      ) {
+        throw new PartnerApiError(
+          'REQUEST_ABORTED',
+          'Session changed before credentials could be saved.',
+        );
       }
-      try {
-        const client = new PartnerHttpClient();
-        const res = await client.request<{
-          token?: string;
-          accessToken?: string;
-          refreshToken?: string;
-        }>(LIVE_API_PATHS.nannyAuth.refresh, {
-          method: 'POST',
-          body: { refreshToken: expiredSession.refreshToken },
-          timeoutMs: 6000,
-        });
-        const nextToken = res.token || res.accessToken;
-        if (!nextToken) {
-          return null;
-        }
-        const refreshed: PartnerSession = {
-          ...expiredSession,
-          accessToken: nextToken,
-          refreshToken: res.refreshToken || expiredSession.refreshToken,
-          expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-        };
-        await secureAuthStorage.saveSession(refreshed);
-        setSession(refreshed);
-        return refreshed;
-      } catch {
-        return null;
+      await secureAuthStorage.saveSession(nextSession);
+      if (
+        (typeof expectedEpoch === 'number' &&
+          sessionEpochRef.current !== expectedEpoch) ||
+        signingOutRef.current
+      ) {
+        await secureAuthStorage.clearSession().catch(() => {});
+        throw new PartnerApiError(
+          'REQUEST_ABORTED',
+          'Session changed during persistence.',
+        );
       }
+      setSession(nextSession);
     },
     [],
   );
 
+  const resetPrivateInMemoryState = useCallback(() => {
+    setSession(null);
+    setSessionUpgradeState('idle');
+    setSessionUpgradeError(null);
+    setPendingSignup(null);
+    setProfile(null);
+    setEnquiries([]);
+    setUpcomingSessions([]);
+    setManagedBookings([]);
+    setIncidents([]);
+    setNotifications([]);
+    setPayments(null);
+    setWorkspaceError(null);
+    setAvailabilityError(null);
+    setLocationNotice(null);
+    setActiveSessionBookingId(null);
+    setPendingCheckInOtpBookingId(null);
+    setVerificationModalVisible(false);
+    setHighlightedVerificationDocType(null);
+    setNotificationsModalVisible(false);
+    setPaymentsModalVisible(false);
+    setSubscriptionModalVisible(false);
+    setAvailabilityModalVisible(false);
+    setReviewsModalVisible(false);
+    setSelectedEnquiryIdFromNav(null);
+    setInFlightEnquiryIds({});
+  }, []);
+
+  const clearAccountStorageAndCaches = useCallback(
+    async (targetSession: PartnerSession | null) => {
+      transientVerifiedPhoneRef.current = null;
+      bumpSessionEpochAndAbort();
+      realtimeChannel.stop();
+      try {
+        getPartnerGateway(targetSession).clearCache?.(targetSession?.partnerId);
+      } catch {
+        // Ignore gateway cache clear errors
+      }
+      if (typeof clearPendingKycQueue === 'function') {
+        try {
+          clearPendingKycQueue();
+        } catch {
+          // Ignore queue clear errors
+        }
+      }
+
+      await Promise.all([
+        secureAuthStorage.clearSession(),
+        ...(typeof localPreferenceStorage.clearPartnerPrivateCache === 'function'
+          ? [
+              localPreferenceStorage
+                .clearPartnerPrivateCache(targetSession?.partnerId)
+                .catch(() => {}),
+            ]
+          : []),
+        ...(typeof localPreferenceStorage.clearPendingSignup === 'function'
+          ? [localPreferenceStorage.clearPendingSignup().catch(() => {})]
+          : []),
+      ]);
+      resetPrivateInMemoryState();
+    },
+    [bumpSessionEpochAndAbort, resetPrivateInMemoryState],
+  );
+
+  const clearLocalSessionState = useCallback(
+    async (
+      targetSession: PartnerSession | null,
+      banner?: { tone: 'info' | 'error'; text: string },
+    ) => {
+      await clearAccountStorageAndCaches(targetSession);
+      await localPreferenceStorage.markOnboardingSeen().catch(() => {});
+      setAuthMode('LOGIN');
+      setPhase('AUTH');
+      if (banner) {
+        showBanner(banner.tone, banner.text);
+      }
+    },
+    [clearAccountStorageAndCaches, showBanner],
+  );
+
+  const tryRefreshSession = useCallback(
+    async (expiredSession: PartnerSession): Promise<PartnerSession | null> => {
+      if (
+        signingOutRef.current ||
+        expiredSession.mode !== 'LIVE' ||
+        !expiredSession.refreshToken
+      ) {
+        return null;
+      }
+
+      const epochAtStart = sessionEpochRef.current;
+      const existingRefresh = refreshInFlightRef.current;
+      if (
+        existingRefresh &&
+        existingRefresh.refreshToken === expiredSession.refreshToken &&
+        existingRefresh.epoch === epochAtStart
+      ) {
+        return existingRefresh.promise;
+      }
+
+      let refreshPromise!: Promise<PartnerSession | null>;
+      refreshPromise = (async (): Promise<PartnerSession | null> => {
+        try {
+          const client = new PartnerHttpClient();
+          const res = await client.request<{
+            token?: string;
+            accessToken?: string;
+            refreshToken?: string;
+            sessionId?: string;
+            isOnboardingToken?: boolean;
+            pendingApproval?: boolean;
+            draft?: boolean;
+            applicationStatus?: string;
+            application?: { status?: string };
+          }>(LIVE_API_PATHS.nannyAuth.refresh, {
+            method: 'POST',
+            body: { refreshToken: expiredSession.refreshToken },
+            timeoutMs: 6000,
+            signal: getActiveAuthSignal(),
+          });
+
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return null;
+          }
+
+          const nextToken = res.token || res.accessToken;
+          if (!nextToken) {
+            return null;
+          }
+
+          const nextIsOnboarding =
+            typeof res.isOnboardingToken === 'boolean' ||
+            res.pendingApproval === true ||
+            res.draft === true
+              ? resolveIsOnboardingToken(res)
+              : expiredSession.isOnboardingToken;
+
+          const refreshed: PartnerSession = {
+            ...expiredSession,
+            accessToken: nextToken,
+            refreshToken: res.refreshToken || expiredSession.refreshToken,
+            sessionId: res.sessionId || expiredSession.sessionId,
+            isOnboardingToken: nextIsOnboarding,
+            expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+          };
+          await persistSessionState(refreshed, epochAtStart);
+          return refreshed;
+        } catch (refreshErr) {
+          if (
+            refreshErr instanceof PartnerApiError &&
+            refreshErr.code === 'REQUEST_ABORTED'
+          ) {
+            return null;
+          }
+          if (isRecoverableNetworkError(refreshErr)) {
+            throw refreshErr;
+          }
+          return null;
+        } finally {
+          if (refreshInFlightRef.current?.promise === refreshPromise) {
+            refreshInFlightRef.current = null;
+          }
+        }
+      })();
+
+      refreshInFlightRef.current = {
+        refreshToken: expiredSession.refreshToken,
+        epoch: epochAtStart,
+        promise: refreshPromise,
+      };
+      return refreshPromise;
+    },
+    [getActiveAuthSignal, persistSessionState],
+  );
+
+  const performSessionUpgrade = useCallback(
+    async (onboardingSession: PartnerSession): Promise<PartnerSession | null> => {
+      if (
+        signingOutRef.current ||
+        onboardingSession.mode !== 'LIVE' ||
+        !onboardingSession.isOnboardingToken ||
+        !onboardingSession.accessToken
+      ) {
+        return null;
+      }
+
+      const epochAtStart = sessionEpochRef.current;
+      const tokenKey = onboardingSession.accessToken;
+      const existingInFlight = upgradeInFlightMapRef.current.get(tokenKey);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+
+      if (consumedUpgradeTokensRef.current.has(tokenKey)) {
+        setSessionUpgradeState('relogin_required');
+        setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+        return null;
+      }
+
+      const gateway = getPartnerGateway(onboardingSession);
+      if (!gateway.upgradeOnboardingSession) {
+        return null;
+      }
+
+      consumedUpgradeTokensRef.current.add(tokenKey);
+      setSessionUpgradeState('upgrading');
+      setSessionUpgradeError(null);
+
+      const upgradePromise = (async (): Promise<PartnerSession | null> => {
+        try {
+          const result = await gateway.upgradeOnboardingSession!(onboardingSession);
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return null;
+          }
+          const upgradedSession: PartnerSession = {
+            ...result.session,
+            isOnboardingToken: result.applicationStatus !== 'verified',
+          };
+          await persistSessionState(upgradedSession, epochAtStart);
+
+          // Re-fetch GET /api/v1/nanny/me (workspace snapshot) using the new access token
+          const upgradedGateway = getPartnerGateway(upgradedSession);
+          const refreshedSnap = await upgradedGateway.fetchWorkspace(upgradedSession);
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return null;
+          }
+          setProfile(refreshedSnap.profile);
+          setEnquiries(refreshedSnap.enquiries);
+          setUpcomingSessions(refreshedSnap.upcomingSessions);
+          setManagedBookings(refreshedSnap.managedBookings || []);
+          setIncidents(refreshedSnap.incidents);
+          setNotifications(refreshedSnap.notifications);
+          setPayments(refreshedSnap.payments);
+
+          setSessionUpgradeState('idle');
+          setSessionUpgradeError(null);
+          return upgradedSession;
+        } catch (err) {
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return null;
+          }
+          if (isNannyNotApprovedError(err)) {
+            // Token was not consumed because backend rejected with NANNY_PROFILE_NOT_APPROVED
+            consumedUpgradeTokensRef.current.delete(tokenKey);
+            notApprovedTokensRef.current.add(tokenKey);
+            setSessionUpgradeState('not_approved');
+            setSessionUpgradeError(NANNY_NOT_APPROVED_MESSAGE);
+            return null;
+          }
+          // Ambiguous timeout, network error, or consumed/invalid token -> guide nanny to sign in again without blind retry
+          setSessionUpgradeState('relogin_required');
+          setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+          return null;
+        } finally {
+          upgradeInFlightMapRef.current.delete(tokenKey);
+        }
+      })();
+
+      upgradeInFlightMapRef.current.set(tokenKey, upgradePromise);
+      return upgradePromise;
+    },
+    [persistSessionState],
+  );
+
+  const runWithSessionUpgrade = useCallback(
+    async <T,>(
+      action: (
+        activeSession: PartnerSession,
+        gateway: PartnerBackendGateway,
+      ) => Promise<T>,
+    ): Promise<T> => {
+      if (!session || signingOutRef.current) {
+        throw new PartnerApiError('UNAUTHORIZED', 'Please sign in again.', {
+          status: 401,
+        });
+      }
+      const epochAtStart = sessionEpochRef.current;
+      try {
+        return await action(session, getPartnerGateway(session));
+      } catch (err) {
+        if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+          throw new PartnerApiError('REQUEST_ABORTED', 'Session changed.', {
+            retryable: false,
+          });
+        }
+        // Only refresh on 401/UNAUTHORIZED — never refresh on 403, 400, 422, 429, or 5xx
+        if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
+          let refreshed: PartnerSession | null = null;
+          try {
+            refreshed = await tryRefreshSession(session);
+          } catch (refreshErr) {
+            if (isRecoverableNetworkError(refreshErr)) {
+              throw refreshErr;
+            }
+            refreshed = null;
+          }
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            throw new PartnerApiError('REQUEST_ABORTED', 'Session changed.', {
+              retryable: false,
+            });
+          }
+          if (refreshed) {
+            try {
+              return await action(refreshed, getPartnerGateway(refreshed));
+            } catch (retryErr) {
+              if (
+                retryErr instanceof PartnerApiError &&
+                retryErr.code === 'UNAUTHORIZED' &&
+                sessionEpochRef.current === epochAtStart &&
+                !signingOutRef.current
+              ) {
+                await clearLocalSessionState(refreshed, {
+                  tone: 'error',
+                  text: 'Session expired. Please sign in again.',
+                });
+              }
+              throw retryErr;
+            }
+          }
+          await clearLocalSessionState(session, {
+            tone: 'error',
+            text: 'Session expired. Please sign in again.',
+          });
+          throw err;
+        }
+        if (!isOnboardingScopeError(err)) {
+          throw err;
+        }
+        // Only trigger upgrade when current session is known to be onboarding AND latest application status is verified
+        if (!session.isOnboardingToken) {
+          setSessionUpgradeState('relogin_required');
+          setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+          throw new PartnerApiError('FORBIDDEN_ROLE', APPROVED_RELOGIN_MESSAGE, {
+            status: 403,
+            backendCode: 'ONBOARDING_SESSION_LIMITED',
+          });
+        }
+
+        const latestGateway = getPartnerGateway(session);
+        let latestSnap: PartnerWorkspaceSnapshot | null = null;
+        try {
+          latestSnap = await latestGateway.fetchWorkspace(session);
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            throw new PartnerApiError('REQUEST_ABORTED', 'Session changed.');
+          }
+          setProfile(latestSnap.profile);
+        } catch (workspaceErr) {
+          if (
+            workspaceErr instanceof PartnerApiError &&
+            workspaceErr.code === 'UNAUTHORIZED' &&
+            sessionEpochRef.current === epochAtStart &&
+            !signingOutRef.current
+          ) {
+            await clearLocalSessionState(session, {
+              tone: 'error',
+              text: 'Session expired. Please sign in again.',
+            });
+            throw workspaceErr;
+          }
+          latestSnap = null;
+        }
+
+        const latestVerified = latestSnap
+          ? isProfileVerified(latestSnap.profile)
+          : isProfileVerified(profile);
+        if (!latestVerified) {
+          setSessionUpgradeState('not_approved');
+          setSessionUpgradeError(NANNY_NOT_APPROVED_MESSAGE);
+          throw new PartnerApiError('FORBIDDEN_ROLE', NANNY_NOT_APPROVED_MESSAGE, {
+            status: 403,
+            backendCode: 'NANNY_PROFILE_NOT_APPROVED',
+          });
+        }
+
+        const upgraded = await performSessionUpgrade(session);
+        if (
+          upgraded &&
+          !upgraded.isOnboardingToken &&
+          sessionEpochRef.current === epochAtStart &&
+          !signingOutRef.current
+        ) {
+          return action(upgraded, getPartnerGateway(upgraded));
+        }
+
+        throw new PartnerApiError('FORBIDDEN_ROLE', APPROVED_RELOGIN_MESSAGE, {
+          status: 403,
+          backendCode: 'ONBOARDING_SESSION_LIMITED',
+        });
+      }
+    },
+    [
+      session,
+      profile,
+      tryRefreshSession,
+      clearLocalSessionState,
+      performSessionUpgrade,
+    ],
+  );
+
   const loadWorkspaceForSession = useCallback(
     async (activeSession: PartnerSession, routeOnLoad = false) => {
+      if (signingOutRef.current) {
+        return;
+      }
+      const epochAtStart = sessionEpochRef.current;
       const requestKey = `${activeSession.partnerId}:${activeSession.accessToken}`;
-      if (!routeOnLoad && workspaceInFlightRef.current?.key === requestKey) {
+      if (
+        !routeOnLoad &&
+        workspaceInFlightRef.current?.key === requestKey &&
+        workspaceInFlightRef.current?.epoch === epochAtStart
+      ) {
         return workspaceInFlightRef.current.promise;
       }
 
       const runLoad = async () => {
         setIsLoadingWorkspace(true);
         setWorkspaceError(null);
+        let workingSession = activeSession;
         try {
           if (activeSession.mode === 'DEMO') {
             const savedProfile =
@@ -544,12 +1039,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
               demoSandboxGateway.hydrateProfile(savedProfile);
             }
           }
-          let workingSession = activeSession;
           let snap: PartnerWorkspaceSnapshot;
           try {
             const gateway = getPartnerGateway(workingSession);
             snap = await gateway.fetchWorkspace(workingSession);
           } catch (firstErr) {
+            if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+              return;
+            }
             if (
               firstErr instanceof PartnerApiError &&
               firstErr.code === 'UNAUTHORIZED'
@@ -567,6 +1064,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
             }
           }
 
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return;
+          }
+
           setProfile(snap.profile);
           setEnquiries(snap.enquiries);
           setUpcomingSessions(snap.upcomingSessions);
@@ -574,6 +1075,35 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           setIncidents(snap.incidents);
           setNotifications(snap.notifications);
           setPayments(snap.payments);
+
+          const verifiedNow = isProfileVerified(snap.profile);
+          if (workingSession.mode === 'LIVE' && workingSession.isOnboardingToken) {
+            if (!verifiedNow) {
+              notApprovedTokensRef.current.delete(workingSession.accessToken);
+              setSessionUpgradeState('idle');
+              setSessionUpgradeError(null);
+            } else if (
+              !consumedUpgradeTokensRef.current.has(workingSession.accessToken) &&
+              !notApprovedTokensRef.current.has(workingSession.accessToken)
+            ) {
+              const upgraded = await performSessionUpgrade(workingSession);
+              if (upgraded) {
+                workingSession = upgraded;
+              }
+            } else if (
+              consumedUpgradeTokensRef.current.has(workingSession.accessToken)
+            ) {
+              setSessionUpgradeState('relogin_required');
+              setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+            }
+          } else {
+            setSessionUpgradeState('idle');
+            setSessionUpgradeError(null);
+          }
+
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return;
+          }
 
           if (routeOnLoad) {
             const overallState = snap.profile.verification.overallState;
@@ -589,33 +1119,40 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
             setPhase(isDraftLike ? 'REGISTRATION' : 'MAIN');
           }
         } catch (err) {
-          const message =
-            err instanceof PartnerApiError
-              ? err.message
-              : 'Unable to load workspace right now.';
+          if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+            return;
+          }
+          const message = getSafeErrorMessage(
+            err,
+            'Unable to load workspace right now.',
+          );
           setWorkspaceError(message);
-          if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
-            await secureAuthStorage.clearSession();
-            setSession(null);
-            setProfile(null);
-            setAuthMode('LOGIN');
-            setPhase('AUTH');
+          if (isSessionRevokedOrExpiredError(err)) {
+            await clearLocalSessionState(workingSession, {
+              tone: 'error',
+              text: 'Session expired. Please sign in again.',
+            });
           } else if (routeOnLoad) {
             setPhase('MAIN');
           }
         } finally {
-          if (workspaceInFlightRef.current?.key === requestKey) {
+          if (
+            workspaceInFlightRef.current?.key === requestKey &&
+            workspaceInFlightRef.current?.epoch === epochAtStart
+          ) {
             workspaceInFlightRef.current = null;
           }
-          setIsLoadingWorkspace(false);
+          if (sessionEpochRef.current === epochAtStart && !signingOutRef.current) {
+            setIsLoadingWorkspace(false);
+          }
         }
       };
 
       const promise = runLoad();
-      workspaceInFlightRef.current = { key: requestKey, promise };
+      workspaceInFlightRef.current = { key: requestKey, epoch: epochAtStart, promise };
       return promise;
     },
-    [tryRefreshSession],
+    [tryRefreshSession, performSessionUpgrade, clearLocalSessionState],
   );
 
   useEffect(() => {
@@ -664,6 +1201,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [loadWorkspaceForSession]);
 
+  const shouldConnectLiveSocket = Boolean(
+    session &&
+      (session.mode === 'DEMO' ||
+        (isProfileVerified(profile) &&
+          !session.isOnboardingToken &&
+          profile?.accountActive !== false)),
+  );
+
   useEffect(() => {
     if (!session) {
       realtimeChannel.stop();
@@ -674,14 +1219,23 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsubEvents = realtimeChannel.subscribeEvents(() => {
       loadWorkspaceForSession(session, false);
     });
-    realtimeChannel.start(session);
+    realtimeChannel.start(session, {
+      enableSocket: shouldConnectLiveSocket,
+      onAuthFailure: async () => {
+        if (session.mode !== 'LIVE') {
+          return false;
+        }
+        const refreshed = await tryRefreshSession(session);
+        return Boolean(refreshed);
+      },
+    });
 
     return () => {
       unsubState();
       unsubEvents();
       realtimeChannel.stop();
     };
-  }, [session, loadWorkspaceForSession]);
+  }, [session, shouldConnectLiveSocket, tryRefreshSession, loadWorkspaceForSession]);
 
   useEffect(() => {
     if (!session || session.mode !== 'LIVE') {
@@ -802,6 +1356,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       let nextSession: PartnerSession;
       if (gateway.loginWithPassword) {
         const res = await gateway.loginWithPassword(phoneOrEmail, password);
+        if (res.requiresOtp) {
+          return {
+            requiresOtp: true,
+            challengeId: res.challengeId,
+            phone: res.phone,
+            message: res.message,
+          };
+        }
         nextSession = res.session;
       } else {
         const client = new PartnerHttpClient();
@@ -809,21 +1371,50 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           token?: string;
           accessToken?: string;
           refreshToken?: string;
+          sessionId?: string;
+          requiresOtp?: boolean;
+          mfaRequired?: boolean;
+          challengeId?: string;
+          message?: string;
+          isOnboardingToken?: boolean;
+          pendingApproval?: boolean;
+          draft?: boolean;
+          applicationStatus?: string;
+          application?: { status?: string };
           user?: {
             id?: string;
             phone?: string;
             email?: string;
             fullName?: string;
             name?: string;
+            role?: string;
           };
         }>(LIVE_API_PATHS.partnerAuth.login, {
           method: 'POST',
           body: { phoneOrEmail: phoneOrEmail.trim(), password },
         });
 
+        if (
+          (res.requiresOtp || res.mfaRequired) &&
+          res.challengeId &&
+          !res.token &&
+          !res.accessToken
+        ) {
+          return {
+            requiresOtp: true,
+            challengeId: res.challengeId,
+            phone: res.user?.phone,
+            message: res.message,
+          };
+        }
+
         const token = res.token || res.accessToken;
         if (!token) {
-          throw new Error('Login failed: no access token returned.');
+          throw new PartnerApiError(
+            'UNAUTHORIZED',
+            'Login failed: no access token returned.',
+            { status: 401 },
+          );
         }
 
         nextSession = {
@@ -831,9 +1422,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           phone: res.user?.phone || phoneOrEmail.trim(),
           accessToken: token,
           refreshToken: res.refreshToken || '',
+          sessionId: res.sessionId,
           role: 'PARTNER_NANNY',
           expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
           mode: 'LIVE',
+          isOnboardingToken: resolveIsOnboardingToken(res),
           user: res.user
             ? {
                 id: res.user.id || '',
@@ -845,19 +1438,34 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
             : undefined,
         };
       }
-      await localPreferenceStorage.markOnboardingSeen();
-      await secureAuthStorage.saveSession(nextSession);
-      setSession(nextSession);
+
+      // Clear any previous nanny account session/caches atomically before installing the new session
+      await clearAccountStorageAndCaches(session);
+      const installEpoch = sessionEpochRef.current;
+      try {
+        await localPreferenceStorage.markOnboardingSeen();
+        await persistSessionState(nextSession, installEpoch);
+      } catch (persistErr) {
+        await clearAccountStorageAndCaches(nextSession);
+        throw persistErr;
+      }
       await flushPendingKycUploads(nextSession.accessToken).catch(() => {});
       await loadWorkspaceForSession(nextSession, true);
       showBanner('success', 'Signed in successfully.');
     },
-    [loadWorkspaceForSession, showBanner],
+    [
+      session,
+      clearAccountStorageAndCaches,
+      persistSessionState,
+      loadWorkspaceForSession,
+      showBanner,
+    ],
   );
 
   const loginWithGoogle = useCallback(
     async (idToken: string, mode: 'login' | 'signup' = 'login') => {
       const gateway = getPartnerGateway(null);
+      let nextSession: PartnerSession | null = null;
       if (gateway.loginWithGoogleIdToken) {
         const res = await gateway.loginWithGoogleIdToken(idToken, mode);
         if (res.needsRegistration) {
@@ -868,73 +1476,118 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
             email: res.email,
           };
         }
+        if (res.requiresOtp) {
+          return {
+            requiresOtp: true,
+            challengeId: res.challengeId,
+            phone: res.phone,
+            message: res.message,
+          };
+        }
+        nextSession = res.session;
+      } else {
+        const client = new PartnerHttpClient();
+        const res = await client.request<{
+          token?: string;
+          accessToken?: string;
+          refreshToken?: string;
+          sessionId?: string;
+          requiresOtp?: boolean;
+          mfaRequired?: boolean;
+          challengeId?: string;
+          message?: string;
+          isOnboardingToken?: boolean;
+          pendingApproval?: boolean;
+          draft?: boolean;
+          applicationStatus?: string;
+          application?: { status?: string };
+          needsRegistration?: boolean;
+          googleSignupToken?: string;
+          user?: {
+            id?: string;
+            phone?: string;
+            fullName?: string;
+            name?: string;
+            email?: string;
+          };
+        }>(LIVE_API_PATHS.partnerAuth.googleIdToken, {
+          method: 'POST',
+          body: { credential: idToken, mode },
+        });
+
+        if (res.needsRegistration && !res.token && !res.accessToken) {
+          return {
+            needsRegistration: true,
+            googleSignupToken: res.googleSignupToken,
+            name: res.user?.fullName || res.user?.name,
+            email: res.user?.email,
+          };
+        }
+
+        if (
+          (res.requiresOtp || res.mfaRequired) &&
+          res.challengeId &&
+          !res.token &&
+          !res.accessToken
+        ) {
+          return {
+            requiresOtp: true,
+            challengeId: res.challengeId,
+            phone: res.user?.phone,
+            message: res.message,
+          };
+        }
+
+        const token = res.token || res.accessToken;
+        if (!token) {
+          throw new PartnerApiError(
+            'SERVER_ERROR',
+            'Google login failed: no access token returned.',
+          );
+        }
+
+        nextSession = {
+          partnerId: res.user?.id || `google-${Date.now()}`,
+          phone: res.user?.phone || '',
+          accessToken: token,
+          refreshToken: res.refreshToken || '',
+          sessionId: res.sessionId,
+          role: 'PARTNER_NANNY',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          mode: 'LIVE',
+          isOnboardingToken: resolveIsOnboardingToken(res),
+          user: res.user
+            ? {
+                id: res.user.id || '',
+                name: res.user.fullName || res.user.name,
+                email: res.user.email,
+                phone: res.user.phone,
+                role: 'nanny',
+              }
+            : undefined,
+        };
+      }
+
+      await clearAccountStorageAndCaches(session);
+      const installEpoch = sessionEpochRef.current;
+      try {
         await localPreferenceStorage.markOnboardingSeen();
-        await secureAuthStorage.saveSession(res.session);
-        setSession(res.session);
-        await flushPendingKycUploads(res.session.accessToken).catch(() => {});
-        await loadWorkspaceForSession(res.session, true);
-        showBanner('success', 'Signed in with Google.');
-        return;
+        await persistSessionState(nextSession, installEpoch);
+      } catch (persistErr) {
+        await clearAccountStorageAndCaches(nextSession);
+        throw persistErr;
       }
-      const client = new PartnerHttpClient();
-      const res = await client.request<{
-        token?: string;
-        accessToken?: string;
-        refreshToken?: string;
-        needsRegistration?: boolean;
-        googleSignupToken?: string;
-        user?: {
-          id?: string;
-          phone?: string;
-          fullName?: string;
-          name?: string;
-          email?: string;
-        };
-      }>(LIVE_API_PATHS.partnerAuth.googleIdToken, {
-        method: 'POST',
-        body: { credential: idToken, mode },
-      });
-
-      if (res.needsRegistration && !res.token && !res.accessToken) {
-        return {
-          needsRegistration: true,
-          googleSignupToken: res.googleSignupToken,
-          name: res.user?.fullName || res.user?.name,
-          email: res.user?.email,
-        };
-      }
-
-      const token = res.token || res.accessToken;
-      if (!token) {
-        throw new Error('Google login failed: no access token returned.');
-      }
-
-      const nextSession: PartnerSession = {
-        partnerId: res.user?.id || `google-${Date.now()}`,
-        phone: res.user?.phone || '',
-        accessToken: token,
-        refreshToken: res.refreshToken || '',
-        role: 'PARTNER_NANNY',
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        mode: 'LIVE',
-        user: res.user
-          ? {
-              id: res.user.id || '',
-              name: res.user.fullName || res.user.name,
-              email: res.user.email,
-              phone: res.user.phone,
-              role: 'nanny',
-            }
-          : undefined,
-      };
-      await localPreferenceStorage.markOnboardingSeen();
-      await secureAuthStorage.saveSession(nextSession);
-      setSession(nextSession);
       await flushPendingKycUploads(nextSession.accessToken).catch(() => {});
       await loadWorkspaceForSession(nextSession, true);
       showBanner('success', 'Signed in with Google.');
     },
-    [loadWorkspaceForSession, showBanner],
+    [
+      session,
+      clearAccountStorageAndCaches,
+      persistSessionState,
+      loadWorkspaceForSession,
+      showBanner,
+    ],
   );
 
   const verifyOtp = useCallback(
@@ -1017,8 +1670,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           if (typeof localPreferenceStorage.clearPendingSignup === 'function') {
             await localPreferenceStorage.clearPendingSignup().catch(() => {});
           }
-          await secureAuthStorage.saveSession(draftRes.session);
-          setSession(draftRes.session);
+          await clearAccountStorageAndCaches(session);
+          const installEpoch = sessionEpochRef.current;
+          try {
+            await persistSessionState(draftRes.session, installEpoch);
+          } catch (persistErr) {
+            await clearAccountStorageAndCaches(draftRes.session);
+            throw persistErr;
+          }
           await loadWorkspaceForSession(draftRes.session, true);
           showBanner(
             'success',
@@ -1047,8 +1706,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      await secureAuthStorage.saveSession(res.session);
-      setSession(res.session);
+      await clearAccountStorageAndCaches(session);
+      const installEpoch = sessionEpochRef.current;
+      try {
+        await persistSessionState(res.session, installEpoch);
+      } catch (persistErr) {
+        await clearAccountStorageAndCaches(res.session);
+        throw persistErr;
+      }
       const flushResult = await flushPendingKycUploads(res.session.accessToken);
       if (flushResult.failed.length > 0) {
         showBanner(
@@ -1097,14 +1762,20 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       await loadWorkspaceForSession(res.session, true);
     },
-    [loadWorkspaceForSession, showBanner],
+    [
+      session,
+      clearAccountStorageAndCaches,
+      persistSessionState,
+      loadWorkspaceForSession,
+      showBanner,
+    ],
   );
 
   const enterDemoSandbox = useCallback(
     async (preset: DemoSandboxPreset) => {
       const res = await demoSandboxGateway.enterDemoSandbox(preset);
-      await secureAuthStorage.saveSession(res.session);
-      setSession(res.session);
+      await clearAccountStorageAndCaches(session);
+      await persistSessionState(res.session, sessionEpochRef.current);
       const flushResult = await flushPendingKycUploads(res.session.accessToken);
       if (flushResult.failed.length > 0) {
         showBanner(
@@ -1114,7 +1785,13 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       await loadWorkspaceForSession(res.session, true);
     },
-    [loadWorkspaceForSession],
+    [
+      session,
+      clearAccountStorageAndCaches,
+      persistSessionState,
+      loadWorkspaceForSession,
+      showBanner,
+    ],
   );
 
   const approveCurrentDemoAccount = useCallback(async () => {
@@ -1234,8 +1911,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       await localPreferenceStorage.clearRegistrationDraft(phoneToClear);
 
       if (result.session?.accessToken) {
-        await secureAuthStorage.saveSession(result.session);
-        setSession(result.session);
+        await clearAccountStorageAndCaches(session);
+        const installEpoch = sessionEpochRef.current;
+        try {
+          await persistSessionState(result.session, installEpoch);
+        } catch (persistErr) {
+          await clearAccountStorageAndCaches(result.session);
+          throw persistErr;
+        }
         await loadWorkspaceForSession(result.session, true);
         triggerHaptic('success', reduceMotion);
         showBanner(
@@ -1258,7 +1941,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     },
     [
+      session,
       pendingSignup,
+      clearAccountStorageAndCaches,
+      persistSessionState,
       loadWorkspaceForSession,
       loginWithPassword,
       reduceMotion,
@@ -1271,26 +1957,19 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new PartnerApiError('UNAUTHORIZED', 'Please sign in again to save your profile.');
       }
-      const gateway = getPartnerGateway(session);
-      try {
-        const updated = gateway.saveWizardStepProfile
-          ? await gateway.saveWizardStepProfile(session, payload)
-          : await gateway.saveProfileDraft(session, payload as unknown as PartnerRegistrationDraft);
-        await localPreferenceStorage.savePartnerProfile(updated);
-        setProfile(updated);
-        return updated;
-      } catch (err) {
-        if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
-          await secureAuthStorage.clearSession();
-          setSession(null);
-          setProfile(null);
-          setAuthMode('LOGIN');
-          setPhase('AUTH');
-        }
-        throw err;
-      }
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.saveWizardStepProfile
+          ? gateway.saveWizardStepProfile(activeSession, payload)
+          : gateway.saveProfileDraft(
+              activeSession,
+              payload as unknown as PartnerRegistrationDraft,
+            ),
+      );
+      await localPreferenceStorage.savePartnerProfile(updated);
+      setProfile(updated);
+      return updated;
     },
-    [session],
+    [session, runWithSessionUpgrade],
   );
 
   const uploadWizardKycDoc = useCallback(
@@ -1307,35 +1986,25 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new PartnerApiError('UNAUTHORIZED', 'Please sign in again to upload documents.');
       }
-      const gateway = getPartnerGateway(session);
-      try {
+      const res = await runWithSessionUpgrade((activeSession, gateway) => {
         if (!gateway.uploadWizardKycDocument) {
           throw new PartnerApiError(
             'BACKEND_NOT_CONFIGURED',
             'Document upload service is unavailable.',
           );
         }
-        const res = await gateway.uploadWizardKycDocument(
-          session,
+        return gateway.uploadWizardKycDocument(
+          activeSession,
           docType,
           asset,
           onProgress,
         );
-        await localPreferenceStorage.savePartnerProfile(res.profile);
-        setProfile(res.profile);
-        return res;
-      } catch (err) {
-        if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
-          await secureAuthStorage.clearSession();
-          setSession(null);
-          setProfile(null);
-          setAuthMode('LOGIN');
-          setPhase('AUTH');
-        }
-        throw err;
-      }
+      });
+      await localPreferenceStorage.savePartnerProfile(res.profile);
+      setProfile(res.profile);
+      return res;
     },
-    [session],
+    [session, runWithSessionUpgrade],
   );
 
   const submitNannyApplication = useCallback(
@@ -1346,30 +2015,23 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new PartnerApiError('UNAUTHORIZED', 'Please sign in again to submit.');
       }
-      const gateway = getPartnerGateway(session);
-      try {
-        const updated = gateway.submitApplication
-          ? await gateway.submitApplication(session, payload)
-          : await gateway.submitVerificationForReview(session);
-        await localPreferenceStorage.savePartnerProfile(updated);
-        await localPreferenceStorage.clearRegistrationDraft(session.phone);
-        setProfile(updated);
-        setPhase('MAIN');
-        triggerHaptic('success', reduceMotion);
-        showBanner('success', 'Submitted for review.');
-        return updated;
-      } catch (err) {
-        if (err instanceof PartnerApiError && err.code === 'UNAUTHORIZED') {
-          await secureAuthStorage.clearSession();
-          setSession(null);
-          setProfile(null);
-          setAuthMode('LOGIN');
-          setPhase('AUTH');
-        }
-        throw err;
-      }
+      const { updated, activeSession } = await runWithSessionUpgrade(
+        async (workingSession, gateway) => ({
+          updated: gateway.submitApplication
+            ? await gateway.submitApplication(workingSession, payload)
+            : await gateway.submitVerificationForReview(workingSession),
+          activeSession: workingSession,
+        }),
+      );
+      await localPreferenceStorage.savePartnerProfile(updated);
+      await localPreferenceStorage.clearRegistrationDraft(activeSession.phone);
+      setProfile(updated);
+      setPhase('MAIN');
+      triggerHaptic('success', reduceMotion);
+      showBanner('success', 'Submitted for review.');
+      return updated;
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const requestAndRegisterPushNotifications = useCallback(async () => {
@@ -1406,10 +2068,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.submitProfile(session, draft);
+      const { updated, activeSession } = await runWithSessionUpgrade(
+        async (workingSession, gateway) => ({
+          updated: await gateway.submitProfile(workingSession, draft),
+          activeSession: workingSession,
+        }),
+      );
       await localPreferenceStorage.savePartnerProfile(updated);
-      await localPreferenceStorage.clearRegistrationDraft(session.phone);
+      await localPreferenceStorage.clearRegistrationDraft(activeSession.phone);
       setProfile(updated);
       setPhase('MAIN');
       if (
@@ -1423,7 +2089,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       triggerHaptic('success', reduceMotion);
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const openProfileWizard = useCallback(() => {
@@ -1447,14 +2113,18 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return asset.uri;
       }
-      const gateway = getPartnerGateway(session);
-      const { photoUrl } = await gateway.uploadProfilePhoto(session, asset);
-      if (session.mode === 'LIVE') {
-        await loadWorkspaceForSession(session, false).catch(() => {});
+      const { photoUrl, activeSession } = await runWithSessionUpgrade(
+        async (workingSession, gateway) => ({
+          ...(await gateway.uploadProfilePhoto(workingSession, asset)),
+          activeSession: workingSession,
+        }),
+      );
+      if (activeSession.mode === 'LIVE') {
+        await loadWorkspaceForSession(activeSession, false).catch(() => {});
       }
       return photoUrl;
     },
-    [session, loadWorkspaceForSession],
+    [session, runWithSessionUpgrade, loadWorkspaceForSession],
   );
 
   const patchNannyProfile = useCallback(
@@ -1462,12 +2132,13 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.patchNannyProfile(session, payload);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.patchNannyProfile(activeSession, payload),
+      );
       setProfile(updated);
       showBanner('success', 'Profile updated.');
     },
-    [session, showBanner],
+    [session, runWithSessionUpgrade, showBanner],
   );
 
   const submitProfileChangeRequest = useCallback(
@@ -1484,8 +2155,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return null;
       }
-      const gateway = getPartnerGateway(session);
-      const result = await gateway.submitProfileChangeRequest(session, input);
+      const result = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitProfileChangeRequest(activeSession, input),
+      );
       setProfile(result.profile);
       await localPreferenceStorage.savePartnerProfile(result.profile);
       showBanner(
@@ -1499,7 +2171,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         appliedImmediately: result.appliedImmediately,
       };
     },
-    [session, showBanner],
+    [session, runWithSessionUpgrade, showBanner],
   );
 
   const submitScreeningDocument = useCallback(
@@ -1507,8 +2179,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.submitScreeningDocument(session, kind, slot);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitScreeningDocument(activeSession, kind, slot),
+      );
       await localPreferenceStorage.savePartnerProfile(updated);
       setProfile(updated);
       triggerHaptic('success', reduceMotion);
@@ -1517,7 +2190,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         `${kind === 'identity' ? 'Identity proof' : 'Address proof'} uploaded cleanly.`,
       );
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const saveEmployerReferences = useCallback(
@@ -1525,8 +2198,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.saveEmployerReferences(session, payload);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.saveEmployerReferences(activeSession, payload),
+      );
       await localPreferenceStorage.savePartnerProfile(updated);
       setProfile(updated);
       triggerHaptic('selection', reduceMotion);
@@ -1537,7 +2211,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           : 'Employer references saved.',
       );
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const submitBackgroundConsent = useCallback(
@@ -1545,17 +2219,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.submitBackgroundConsent(
-        session,
-        consentSubmitted,
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitBackgroundConsent(activeSession, consentSubmitted),
       );
       await localPreferenceStorage.savePartnerProfile(updated);
       setProfile(updated);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Background consent recorded.');
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const submitFitnessVerification = useCallback(
@@ -1567,14 +2239,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.submitFitnessVerification(session, payload);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitFitnessVerification(activeSession, payload),
+      );
       await localPreferenceStorage.savePartnerProfile(updated);
       setProfile(updated);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Fitness confirmation saved.');
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const submitVerificationForReview = useCallback(async () => {
@@ -1582,8 +2255,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       return false;
     }
     try {
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.submitVerificationForReview(session);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitVerificationForReview(activeSession),
+      );
       await localPreferenceStorage.savePartnerProfile(updated);
       setProfile(updated);
       triggerHaptic('success', reduceMotion);
@@ -1596,7 +2270,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return false;
     }
-  }, [session, reduceMotion, showBanner]);
+  }, [session, runWithSessionUpgrade, reduceMotion, showBanner]);
 
   const refreshWorkspace = useCallback(async () => {
     if (!session) {
@@ -1671,11 +2345,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }
 
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.setOnlineAvailability(
-          session,
-          desiredOnline,
-          profile.serviceAreas[0],
+        const { updated, activeSession } = await runWithSessionUpgrade(
+          async (workingSession, gateway) => ({
+            updated: await gateway.setOnlineAvailability(
+              workingSession,
+              desiredOnline,
+              profile.serviceAreas[0],
+            ),
+            activeSession: workingSession,
+          }),
         );
         if (updated.isOnline !== desiredOnline) {
           throw new PartnerApiError(
@@ -1685,11 +2363,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           );
         }
 
-        if (session.mode === 'DEMO') {
+        if (activeSession.mode === 'DEMO') {
           await localPreferenceStorage.savePartnerProfile(updated);
         }
         setProfile(updated);
-        await loadWorkspaceForSession(session, false);
+        realtimeChannel.sendAvailabilityChanged?.({
+          isOnline: desiredOnline,
+          locality: profile.serviceAreas[0],
+        });
+        await loadWorkspaceForSession(activeSession, false);
         triggerHaptic('selection', reduceMotion);
         showBanner(
           'success',
@@ -1719,6 +2401,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       connectionState,
       reduceMotion,
       showBanner,
+      runWithSessionUpgrade,
       loadWorkspaceForSession,
     ],
   );
@@ -1730,13 +2413,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return;
       }
-      const gateway = getPartnerGateway(session);
-      const updated = await gateway.updatePreferences(session, updates);
+      const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.updatePreferences(activeSession, updates),
+      );
       setProfile(updated);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Changes saved.');
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const updateNotificationPrefs = useCallback(
@@ -1781,11 +2465,8 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       setEnquiryLock(enquiryId, true);
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.expressEnquiryInterest(
-          session,
-          enquiryId,
-          note,
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.expressEnquiryInterest(activeSession, enquiryId, note),
         );
         setEnquiries(prev => prev.map(e => (e.id === enquiryId ? updated : e)));
         triggerHaptic('success', reduceMotion);
@@ -1801,7 +2482,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         setEnquiryLock(enquiryId, false);
       }
     },
-    [session, connectionState, reduceMotion, showBanner],
+    [session, connectionState, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const respondToEnquiry = useCallback(
@@ -1819,8 +2500,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       setEnquiryLock(enquiryId, true);
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.respondToEnquiry(session, enquiryId, note);
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.respondToEnquiry(activeSession, enquiryId, note),
+        );
         setEnquiries(prev => prev.map(e => (e.id === enquiryId ? updated : e)));
         triggerHaptic('success', reduceMotion);
         showBanner('success', 'Response sent to family.');
@@ -1835,7 +2517,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         setEnquiryLock(enquiryId, false);
       }
     },
-    [session, connectionState, reduceMotion, showBanner],
+    [session, connectionState, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const declineEnquiry = useCallback(
@@ -1845,8 +2527,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       setEnquiryLock(enquiryId, true);
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.declineEnquiry(session, enquiryId, reason);
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.declineEnquiry(activeSession, enquiryId, reason),
+        );
         setEnquiries(prev => prev.map(e => (e.id === enquiryId ? updated : e)));
         triggerHaptic('selection', reduceMotion);
         showBanner('info', 'Moved enquiry to Closed.');
@@ -1861,7 +2544,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         setEnquiryLock(enquiryId, false);
       }
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const initiateSubscriptionCheckout = useCallback(
@@ -1875,10 +2558,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           'Reconnect to start subscription checkout.',
         );
       }
-      const gateway = getPartnerGateway(session);
-      return gateway.initiateSubscriptionCheckout(session, method);
+      return runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.initiateSubscriptionCheckout(activeSession, method),
+      );
     },
-    [session, connectionState],
+    [session, connectionState, runWithSessionUpgrade],
   );
 
   const verifySubscriptionPayment = useCallback(
@@ -1890,14 +2574,18 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new PartnerApiError('UNAUTHORIZED', 'Sign in first.');
       }
-      const gateway = getPartnerGateway(session);
-      const res = await gateway.verifySubscriptionPayment(session, params);
+      const { res, activeSession } = await runWithSessionUpgrade(
+        async (workingSession, gateway) => ({
+          res: await gateway.verifySubscriptionPayment(workingSession, params),
+          activeSession: workingSession,
+        }),
+      );
       setProfile(res.profile);
-      await loadWorkspaceForSession(session, false);
+      await loadWorkspaceForSession(activeSession, false);
       triggerHaptic('success', reduceMotion);
       return res;
     },
-    [session, reduceMotion, loadWorkspaceForSession],
+    [session, runWithSessionUpgrade, reduceMotion, loadWorkspaceForSession],
   );
 
   const submitIncident = useCallback(
@@ -1907,42 +2595,93 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         return false;
       }
-      const gateway = getPartnerGateway(session);
-      const created = await gateway.submitIncident(session, incident);
+      const created = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.submitIncident(activeSession, incident),
+      );
       setIncidents(prev => [created, ...prev]);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Support ticket submitted.');
       return true;
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const markNotificationRead = useCallback(
-    (id: string) => {
-      setNotifications(prev =>
-        prev.map(n => (n.id === id ? { ...n, isRead: true } : n)),
-      );
-      if (session && session.mode === 'LIVE' && !id.startsWith('enq-notif-')) {
-        const gateway = getPartnerGateway(session);
-        gateway.markNotificationRead?.(session, id).catch(() => {});
+    async (id: string): Promise<void> => {
+      let previouslyRead = false;
+      setNotifications(prev => {
+        const target = prev.find(n => n.id === id);
+        previouslyRead = Boolean(target?.isRead);
+        return prev.map(n => (n.id === id ? { ...n, isRead: true } : n));
+      });
+      if (!session || session.mode !== 'LIVE' || id.startsWith('enq-notif-')) {
+        return;
+      }
+      const epochAtStart = sessionEpochRef.current;
+      try {
+        await runWithSessionUpgrade(async (activeSession, gateway) => {
+          await gateway.markNotificationRead?.(activeSession, id);
+        });
+      } catch (err) {
+        if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+          return;
+        }
+        if (!previouslyRead) {
+          setNotifications(prev =>
+            prev.map(n => (n.id === id ? { ...n, isRead: false } : n)),
+          );
+        }
+        showBanner(
+          'error',
+          getSafeErrorMessage(
+            err,
+            'Could not mark notification as read. Please try again.',
+          ),
+        );
       }
     },
-    [session],
+    [session, runWithSessionUpgrade, showBanner],
   );
 
   const markAllNotificationsRead = useCallback(
-    (ids?: string[]) => {
+    async (ids?: string[]): Promise<void> => {
+      const priorStates = new Map<string, boolean>();
       setNotifications(prev =>
-        prev.map(n =>
-          !ids || ids.includes(n.id) ? { ...n, isRead: true } : n,
-        ),
+        prev.map(n => {
+          if (!ids || ids.includes(n.id)) {
+            priorStates.set(n.id, Boolean(n.isRead));
+            return { ...n, isRead: true };
+          }
+          return n;
+        }),
       );
-      if (session && session.mode === 'LIVE') {
-        const gateway = getPartnerGateway(session);
-        gateway.markAllNotificationsRead?.(session).catch(() => {});
+      if (!session || session.mode !== 'LIVE') {
+        return;
+      }
+      const epochAtStart = sessionEpochRef.current;
+      try {
+        await runWithSessionUpgrade(async (activeSession, gateway) => {
+          await gateway.markAllNotificationsRead?.(activeSession);
+        });
+      } catch (err) {
+        if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
+          return;
+        }
+        setNotifications(prev =>
+          prev.map(n =>
+            priorStates.has(n.id) ? { ...n, isRead: Boolean(priorStates.get(n.id)) } : n,
+          ),
+        );
+        showBanner(
+          'error',
+          getSafeErrorMessage(
+            err,
+            'Could not mark all notifications as read. Please try again.',
+          ),
+        );
       }
     },
-    [session],
+    [session, runWithSessionUpgrade, showBanner],
   );
 
   const simulateDemoIncomingEnquiry = useCallback(() => {
@@ -1978,8 +2717,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     try {
-      const gateway = getPartnerGateway(session);
-      const next = await gateway.fetchPaymentsOverview(session);
+      const next = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.fetchPaymentsOverview(activeSession),
+      );
       setPayments(next);
     } catch (err) {
       showBanner(
@@ -1987,7 +2727,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         err instanceof Error ? err.message : 'Unable to refresh wallet.',
       );
     }
-  }, [session, showBanner]);
+  }, [session, runWithSessionUpgrade, showBanner]);
 
   const settleDemoPendingEarning = useCallback(
     async (bookingId: string) => {
@@ -2013,14 +2753,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new Error('Please sign in again.');
       }
-      const gateway = getPartnerGateway(session);
-      const next = await gateway.addBankPayoutMethod(session, params);
+      const next = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.addBankPayoutMethod(activeSession, params),
+      );
       setPayments(next);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Bank account verified and saved.');
       return next;
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const addUpiPayoutMethod = useCallback(
@@ -2028,14 +2769,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new Error('Please sign in again.');
       }
-      const gateway = getPartnerGateway(session);
-      const next = await gateway.addUpiPayoutMethod(session, { upiId });
+      const next = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.addUpiPayoutMethod(activeSession, { upiId }),
+      );
       setPayments(next);
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'UPI ID verified and saved.');
       return next;
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const requestWithdrawal = useCallback(
@@ -2047,13 +2789,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new Error('Please sign in again.');
       }
-      const gateway = getPartnerGateway(session);
-      const next = await gateway.requestWithdrawal(session, params);
+      const next = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.requestWithdrawal(activeSession, params),
+      );
       setPayments(next);
       triggerHaptic('success', reduceMotion);
       return next;
     },
-    [session, reduceMotion],
+    [session, runWithSessionUpgrade, reduceMotion],
   );
 
   const confirmWithdrawalOutcome = useCallback(
@@ -2065,13 +2808,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!session) {
         throw new Error('Please sign in again.');
       }
-      const gateway = getPartnerGateway(session);
-      const next = await gateway.confirmWithdrawalOutcome(session, params);
+      const next = await runWithSessionUpgrade((activeSession, gateway) =>
+        gateway.confirmWithdrawalOutcome(activeSession, params),
+      );
       setPayments(next);
       triggerHaptic(params.simulateFailure ? 'warning' : 'success', reduceMotion);
       return next;
     },
-    [session, reduceMotion],
+    [session, runWithSessionUpgrade, reduceMotion],
   );
 
   const acceptBookingRequest = useCallback(
@@ -2089,11 +2833,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       lockSetRef.current.add(enquiryId);
       setInFlightEnquiryIds(prev => ({ ...prev, [enquiryId]: true }));
       try {
-        const gateway = getPartnerGateway(session);
-        const res = await gateway.acceptBookingRequest(session, {
-          enquiryId,
-          idempotencyKey: `accept-${enquiryId}-${Date.now()}`,
-        });
+        const res = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.acceptBookingRequest(activeSession, {
+            enquiryId,
+            idempotencyKey: `accept-${enquiryId}-${Date.now()}`,
+          }),
+        );
         setEnquiries(prev =>
           prev.map(e => (e.id === enquiryId ? res.enquiry : e)),
         );
@@ -2125,7 +2870,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     },
-    [session, profile, reduceMotion, showBanner, loadWorkspaceForSession],
+    [
+      session,
+      profile,
+      runWithSessionUpgrade,
+      reduceMotion,
+      showBanner,
+      loadWorkspaceForSession,
+    ],
   );
 
   const rejectBookingRequest = useCallback(
@@ -2136,11 +2888,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       lockSetRef.current.add(enquiryId);
       setInFlightEnquiryIds(prev => ({ ...prev, [enquiryId]: true }));
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.rejectBookingRequest(session, {
-          enquiryId,
-          reason,
-        });
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.rejectBookingRequest(activeSession, {
+            enquiryId,
+            reason,
+          }),
+        );
         setEnquiries(prev =>
           prev.map(e => (e.id === enquiryId ? updated : e)),
         );
@@ -2162,7 +2915,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const startBookingWork = useCallback(
@@ -2171,8 +2924,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.startBookingWork(session, bookingId);
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.startBookingWork(activeSession, bookingId),
+        );
         setManagedBookings(prev =>
           prev.map(b => (b.id === bookingId ? updated : b)),
         );
@@ -2187,7 +2941,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const completeBookingWork = useCallback(
@@ -2196,11 +2950,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
       try {
-        const gateway = getPartnerGateway(session);
-        const res = await gateway.completeBookingWork(session, {
-          bookingId,
-          otpCode,
-        });
+        const res = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.completeBookingWork(activeSession, {
+            bookingId,
+            otpCode,
+          }),
+        );
         setManagedBookings(prev =>
           prev.map(b => (b.id === bookingId ? res.booking : b)),
         );
@@ -2216,7 +2971,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const sendBookingMessage = useCallback(
@@ -2225,11 +2980,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
       try {
-        const gateway = getPartnerGateway(session);
-        const updated = await gateway.sendBookingMessage(session, {
-          bookingId,
-          text,
-        });
+        const updated = await runWithSessionUpgrade((activeSession, gateway) =>
+          gateway.sendBookingMessage(activeSession, {
+            bookingId,
+            text,
+          }),
+        );
         setManagedBookings(prev =>
           prev.map(b => (b.id === bookingId ? updated : b)),
         );
@@ -2243,91 +2999,120 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
     },
-    [session, reduceMotion, showBanner],
+    [session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
-  const signOut = useCallback(async () => {
-    if (signingOutRef.current) {
-      return;
+  const retryApprovedSessionUpgrade = useCallback(async (): Promise<boolean> => {
+    if (!session || session.mode !== 'LIVE') {
+      return false;
     }
-    signingOutRef.current = true;
+    if (!session.isOnboardingToken) {
+      return isProfileVerified(profile);
+    }
+    if (consumedUpgradeTokensRef.current.has(session.accessToken)) {
+      setSessionUpgradeState('relogin_required');
+      setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+      return false;
+    }
+    notApprovedTokensRef.current.delete(session.accessToken);
     try {
-      const currentSession = session;
-      transientVerifiedPhoneRef.current = null;
-      if (currentSession?.mode === 'LIVE' && currentSession.accessToken) {
-        try {
-          const gateway = getPartnerGateway(currentSession);
-          if (gateway.logoutSession) {
-            await gateway.logoutSession(currentSession);
-          } else {
-            const client = new PartnerHttpClient();
-            await client.request(LIVE_API_PATHS.partnerAuth.logout, {
-              method: 'POST',
-              token: currentSession.accessToken,
-              timeoutMs: 2500,
-            });
-          }
-        } catch {
-          // Best-effort server logout; always complete local sign out cleanly
-        }
+      const gateway = getPartnerGateway(session);
+      const latestSnap = await gateway.fetchWorkspace(session);
+      setProfile(latestSnap.profile);
+      if (!isProfileVerified(latestSnap.profile)) {
+        setSessionUpgradeState('not_approved');
+        setSessionUpgradeError(NANNY_NOT_APPROVED_MESSAGE);
+        return false;
       }
-
-      try {
-        await GoogleSignin.signOut().catch(() => {});
-      } catch {
-        // Ignore when Google Sign-In native module is unavailable
-      }
-
-      try {
-        getPartnerGateway(currentSession).clearCache?.(currentSession?.partnerId);
-      } catch {
-        // Ignore gateway cache clear errors during sign out
-      }
-      if (typeof clearPendingKycQueue === 'function') {
-        try {
-          clearPendingKycQueue();
-        } catch {
-          // Ignore queue clear errors during sign out
-        }
-      }
-      workspaceInFlightRef.current = null;
-
-      await Promise.all([
-        secureAuthStorage.clearSession(),
-        localPreferenceStorage.markOnboardingSeen(),
-        ...(typeof localPreferenceStorage.clearPendingSignup === 'function'
-          ? [localPreferenceStorage.clearPendingSignup().catch(() => {})]
-          : []),
-      ]);
-      realtimeChannel.stop();
-      setSession(null);
-      setPendingSignup(null);
-      setProfile(null);
-      setEnquiries([]);
-      setUpcomingSessions([]);
-      setManagedBookings([]);
-      setIncidents([]);
-      setNotifications([]);
-      setPayments(null);
-      setWorkspaceError(null);
-      setAvailabilityError(null);
-      setLocationNotice(null);
-      setActiveSessionBookingId(null);
-      setPendingCheckInOtpBookingId(null);
-      setVerificationModalVisible(false);
-      setHighlightedVerificationDocType(null);
-      setNotificationsModalVisible(false);
-      setPaymentsModalVisible(false);
-      setSubscriptionModalVisible(false);
-      setAvailabilityModalVisible(false);
-      setReviewsModalVisible(false);
-      setAuthMode('LOGIN');
-      setPhase('AUTH');
-      showBanner('info', 'Signed out successfully.');
-    } finally {
-      signingOutRef.current = false;
+      const upgraded = await performSessionUpgrade(session);
+      return Boolean(upgraded && !upgraded.isOnboardingToken);
+    } catch {
+      setSessionUpgradeState('relogin_required');
+      setSessionUpgradeError(APPROVED_RELOGIN_MESSAGE);
+      return false;
     }
-  }, [session, showBanner]);
+  }, [session, profile, performSessionUpgrade]);
+
+  const signOut = useCallback(async (): Promise<{
+    serverRevoked: boolean;
+    message: string;
+  }> => {
+    if (signOutInFlightRef.current) {
+      return signOutInFlightRef.current;
+    }
+
+    const executeSignOut = async (): Promise<{
+      serverRevoked: boolean;
+      message: string;
+    }> => {
+      // Step 1: immediately lock out new authenticated requests/refreshes & bump epoch
+      signingOutRef.current = true;
+      bumpSessionEpochAndAbort();
+      realtimeChannel.stop();
+
+      // Step 2: capture credentials in memory only for current-device revocation
+      const currentSession = session;
+      let serverRevoked = currentSession?.mode !== 'LIVE';
+
+      try {
+        // Steps 3-4: await current-session backend revocation with bounded timeout
+        if (currentSession?.mode === 'LIVE' && currentSession.accessToken) {
+          try {
+            const gateway = getPartnerGateway(currentSession);
+            if (gateway.logoutSession) {
+              const res = await gateway.logoutSession(currentSession);
+              serverRevoked = Boolean(res?.serverRevoked);
+            } else {
+              const client = new PartnerHttpClient();
+              const res = await client.request<{ success?: boolean } | null>(
+                LIVE_API_PATHS.partnerAuth.logout,
+                {
+                  method: 'POST',
+                  token: currentSession.accessToken,
+                  body: currentSession.refreshToken
+                    ? { refreshToken: currentSession.refreshToken }
+                    : {},
+                  timeoutMs: 2500,
+                },
+              );
+              serverRevoked = res?.success !== false;
+            }
+          } catch {
+            serverRevoked = false;
+          }
+        }
+      } finally {
+        // Steps 5-8: always clear local secrets, Google auth, private state & reset navigation
+        try {
+          await GoogleSignin.signOut().catch(() => {});
+        } catch {
+          // Ignore when Google Sign-In native module is unavailable
+        }
+
+        const logoutMessage = serverRevoked
+          ? 'Signed out successfully.'
+          : 'Signed out on this device. Server revocation could not be confirmed offline.';
+
+        await clearLocalSessionState(currentSession, {
+          tone: 'info',
+          text: logoutMessage,
+        });
+        signingOutRef.current = false;
+        signOutInFlightRef.current = null;
+      }
+
+      return {
+        serverRevoked,
+        message: serverRevoked
+          ? 'Signed out successfully.'
+          : 'Signed out on this device. Server revocation could not be confirmed offline.',
+      };
+    };
+
+    const promise = executeSignOut();
+    signOutInFlightRef.current = promise;
+    return promise;
+  }, [session, bumpSessionEpochAndAbort, clearLocalSessionState]);
 
   const homeState = useMemo(
     () => computeHomeWorkspaceState(profile),
@@ -2360,9 +3145,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [managedBookings, profile]);
 
+  const isFullSessionReady = Boolean(
+    session && isProfileVerified(profile) && !session.isOnboardingToken,
+  );
+
   const needsPostApprovalRelogin = Boolean(
     session?.isOnboardingToken &&
-      profile?.verification.overallState === 'APPROVED',
+      isProfileVerified(profile) &&
+      sessionUpgradeState === 'relogin_required',
   );
 
   const value = useMemo<PartnerContextValue>(
@@ -2373,6 +3163,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       session,
       pendingSignup,
       needsPostApprovalRelogin,
+      sessionUpgradeState,
+      sessionUpgradeError,
+      isFullSessionReady,
+      retryApprovedSessionUpgrade,
       profile,
       homeState,
       isEligibleForEnquiries: eligible,
@@ -2482,6 +3276,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       session,
       pendingSignup,
       needsPostApprovalRelogin,
+      sessionUpgradeState,
+      sessionUpgradeError,
+      isFullSessionReady,
+      retryApprovedSessionUpgrade,
       profile,
       homeState,
       eligible,

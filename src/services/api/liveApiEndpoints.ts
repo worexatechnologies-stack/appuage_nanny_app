@@ -20,6 +20,7 @@ export const LIVE_API_PATHS = {
     logout: '/api/v1/auth/nanny/logout',
     logoutAll: '/api/v1/auth/nanny/logout-all',
     verify: '/api/v1/auth/nanny/verify',
+    upgradeSession: '/api/v1/auth/nanny/upgrade-session',
     refresh: '/api/v1/auth/refresh',
     sessions: '/api/v1/auth/sessions',
     pushTokens: '/api/v1/auth/push-tokens',

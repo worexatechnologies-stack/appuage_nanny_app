@@ -36,6 +36,14 @@ import { FontFamilies, Radii, Spacing } from '../../theme';
 import { AtelierButton, DobPickerSheet } from '../ui';
 import { usePartner } from '../../context/PartnerContext';
 import {
+  APPROVED_RELOGIN_MESSAGE,
+  NANNY_NOT_APPROVED_MESSAGE,
+  PartnerApiError,
+  getSafeErrorMessage,
+  isNannyNotApprovedError,
+  isOnboardingScopeError,
+} from '../../services/api/errors';
+import {
   EXPERIENCE_SKILL_OPTIONS,
   PARTNER_CITIES,
   PARTNER_LANGUAGES,
@@ -211,12 +219,20 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
   onClose,
 }) => {
   const {
+    session,
     profile,
+    needsPostApprovalRelogin,
+    sessionUpgradeState,
+    sessionUpgradeError,
+    retryApprovedSessionUpgrade,
     patchNannyProfile,
     submitProfileChangeRequest,
     refreshWorkspace,
+    signOut,
   } = usePartner();
-  const isApproved = profile?.verification.overallState === 'APPROVED';
+  const isVerifiedStatus = profile?.applicationStatus
+    ? profile.applicationStatus === 'verified'
+    : profile?.verification?.overallState === 'APPROVED';
 
   const [activeTab, setActiveTab] = useState<'profile' | 'pricing'>(initialTab);
   const [syncing, setSyncing] = useState(false);
@@ -224,8 +240,27 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
   const [dobPickerOpen, setDobPickerOpen] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
+  const [sessionUpgradeRequired, setSessionUpgradeRequired] = useState(false);
+  const [retryingUpgrade, setRetryingUpgrade] = useState(false);
   const [changeReason, setChangeReason] = useState('');
   const dirtyRef = useRef(false);
+  const requiresRelogin = Boolean(
+    needsPostApprovalRelogin ||
+      sessionUpgradeRequired ||
+      (isVerifiedStatus &&
+        session?.isOnboardingToken &&
+        sessionUpgradeState === 'relogin_required'),
+  );
+  const isActivatingSession = Boolean(
+    isVerifiedStatus &&
+      session?.isOnboardingToken &&
+      !requiresRelogin &&
+      sessionUpgradeState !== 'not_approved',
+  );
+  const isApproved = Boolean(
+    isVerifiedStatus && !session?.isOnboardingToken && !requiresRelogin,
+  );
+  const canEditPricing = isApproved;
 
   // ── Profile Edit Form State (100% pre-populated from backend) ─────────────
   const [firstName, setFirstName] = useState('');
@@ -432,6 +467,11 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
       p.arrangementSchedules?.liveIn?.accommodationProvided ?? true,
     );
     setLiMeals(p.arrangementSchedules?.liveIn?.mealsProvided ?? true);
+    const savedNegotiable = Boolean(p.salaryNegotiable);
+    setPtNegotiable(savedNegotiable);
+    setFtNegotiable(savedNegotiable);
+    setNtNegotiable(savedNegotiable);
+    setLiNegotiable(savedNegotiable);
   }, []);
 
   useEffect(() => {
@@ -444,6 +484,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
     setProfileSuccess(null);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setSessionUpgradeRequired(false);
     setChangeReason('');
     if (profile) {
       hydrateFromProfile(profile);
@@ -912,11 +953,18 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         );
       }
     } catch (err) {
-      setProfileError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to submit profile changes. Please try again.',
-      );
+      if (isNannyNotApprovedError(err)) {
+        setProfileError(NANNY_NOT_APPROVED_MESSAGE);
+      } else if (isOnboardingScopeError(err)) {
+        setSessionUpgradeRequired(true);
+        setProfileError(null);
+      } else {
+        setProfileError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to submit profile changes. Please try again.',
+        );
+      }
     } finally {
       setSubmittingProfile(false);
     }
@@ -960,7 +1008,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
   };
 
   const saveSingleArrangement = async (key: WorkArrangementKey) => {
-    if (savingKey || !isApproved) {
+    if (savingKey || !canEditPricing) {
       return;
     }
     setErrorMsg(null);
@@ -993,7 +1041,9 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
           throw new Error('Hours per day must be between 1 and 24.');
         }
         payload.hourlyRate = hr;
-        payload.salaryNegotiable = ptNegotiable;
+        if (ptNegotiable) {
+          payload.salaryNegotiable = true;
+        }
         payload.arrangementSchedules = {
           ...existingSchedules,
           partTimeHourly: {
@@ -1023,7 +1073,9 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         payload.dayShiftMonthlySalary = monthly;
         payload.eightHourRate = r8;
         payload.twelveHourRate = r12;
-        payload.salaryNegotiable = ftNegotiable;
+        if (ftNegotiable) {
+          payload.salaryNegotiable = true;
+        }
         payload.arrangementSchedules = {
           ...existingSchedules,
           fullTimeDay: {
@@ -1047,7 +1099,9 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         }
         payload.nightShiftRate = nightly;
         payload.nightShiftMonthlySalary = monthly;
-        payload.salaryNegotiable = ntNegotiable;
+        if (ntNegotiable) {
+          payload.salaryNegotiable = true;
+        }
         payload.arrangementSchedules = {
           ...existingSchedules,
           nightOvernight: {
@@ -1069,7 +1123,9 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         }
         payload.liveInMonthlySalary = monthly;
         payload.minimumExpectedSalary = minSal;
-        payload.salaryNegotiable = liNegotiable;
+        if (liNegotiable) {
+          payload.salaryNegotiable = true;
+        }
         payload.arrangementSchedules = {
           ...existingSchedules,
           liveIn: {
@@ -1086,7 +1142,22 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         };
       }
 
-      await patchNannyProfile(payload);
+      try {
+        await patchNannyProfile(payload);
+      } catch (patchErr) {
+        if (
+          patchErr instanceof PartnerApiError &&
+          'salaryNegotiable' in payload &&
+          patchErr.ignoredFields?.length === 1 &&
+          patchErr.ignoredFields[0] === 'salaryNegotiable'
+        ) {
+          const fallbackPayload = { ...payload };
+          delete fallbackPayload.salaryNegotiable;
+          await patchNannyProfile(fallbackPayload);
+        } else {
+          throw patchErr;
+        }
+      }
       await refreshWorkspace();
       setSavedArrangements(nextArrangements);
       setLastSavedAtByKey(prev => ({
@@ -1101,9 +1172,15 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
       setSuccessMsg('Your pricing has been updated successfully.');
     } catch (err) {
       setFailedKey(key);
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to save pricing.',
-      );
+      if (isNannyNotApprovedError(err)) {
+        setErrorMsg(NANNY_NOT_APPROVED_MESSAGE);
+      } else if (isOnboardingScopeError(err)) {
+        setSessionUpgradeRequired(true);
+        setExpanded(null);
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(getSafeErrorMessage(err, 'Unable to save pricing.'));
+      }
     } finally {
       setSavingKey(null);
     }
@@ -1172,7 +1249,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
         {!isOpen ? (
           <TouchableOpacity
             style={styles.editPricingBtn}
-            disabled={!isApproved || Boolean(savingKey)}
+            disabled={!canEditPricing || Boolean(savingKey)}
             onPress={() => {
               setErrorMsg(null);
               setSuccessMsg(null);
@@ -1276,6 +1353,66 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}>
+            {isActivatingSession ? (
+              <View
+                style={styles.activatingBanner}
+                testID="edit-profile-activating-banner">
+                <ActivityIndicator size="small" color="#16281E" />
+                <View style={styles.reloginTextWrap}>
+                  <Text style={styles.reloginTitle}>
+                    Activating approved account…
+                  </Text>
+                  <Text style={styles.reloginBody}>
+                    Syncing your verified partner access. Pricing and profile editing will unlock in a moment.
+                  </Text>
+                </View>
+              </View>
+            ) : requiresRelogin ? (
+              <View style={styles.reloginBanner} testID="edit-profile-relogin-banner">
+                <View style={styles.reloginTextWrap}>
+                  <Text style={styles.reloginTitle}>
+                    Profile Approved — Sign In Again to Edit
+                  </Text>
+                  <Text style={styles.reloginBody}>
+                    {sessionUpgradeError || APPROVED_RELOGIN_MESSAGE}
+                  </Text>
+                </View>
+                <View style={styles.reloginActionsRow}>
+                  {sessionUpgradeState !== 'relogin_required' ? (
+                    <TouchableOpacity
+                      style={styles.reloginSecondaryBtn}
+                      disabled={retryingUpgrade}
+                      onPress={async () => {
+                        setRetryingUpgrade(true);
+                        const ok = await retryApprovedSessionUpgrade().catch(
+                          () => false,
+                        );
+                        setRetryingUpgrade(false);
+                        if (ok) {
+                          setSessionUpgradeRequired(false);
+                        }
+                      }}
+                      accessibilityRole="button"
+                      testID="edit-profile-retry-upgrade-btn">
+                      <Text style={styles.reloginSecondaryBtnText}>
+                        {retryingUpgrade ? 'Activating…' : 'Retry Activation'}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    style={styles.reloginBtn}
+                    onPress={() => {
+                      onClose();
+                      void signOut();
+                    }}
+                    accessibilityRole="button"
+                    testID="edit-profile-relogin-btn">
+                    <Text style={styles.reloginBtnText}>Sign In Again</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
             {activeTab === 'profile' ? (
               <>
                 {profileSuccess ? (
@@ -1284,13 +1421,6 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                     <Text style={styles.successBannerText}>
                       {profileSuccess}
                     </Text>
-                  </View>
-                ) : null}
-
-                {profileError ? (
-                  <View style={styles.errorBanner}>
-                    <AlertCircle size={16} color="#C86D51" />
-                    <Text style={styles.errorBannerText}>{profileError}</Text>
                   </View>
                 ) : null}
 
@@ -1830,13 +1960,18 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                     }
                     onPress={handleSubmitProfileChanges}
                     loading={submittingProfile}
-                    disabled={submittingProfile || changeDiff.summaryItems.length === 0}
+                    disabled={
+                      isActivatingSession ||
+                      requiresRelogin ||
+                      submittingProfile ||
+                      changeDiff.summaryItems.length === 0
+                    }
                   />
                 </View>
               </>
             ) : (
               <>
-                {!isApproved ? (
+                {!isVerifiedStatus ? (
                   <View style={styles.infoBanner}>
                     <Info size={16} color="#16281E" />
                     <Text style={styles.infoBannerText}>
@@ -1853,8 +1988,8 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                   </View>
                 ) : null}
 
-                {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
-
+                {canEditPricing || !isVerifiedStatus ? (
+                  <>
                 {/* DASHBOARD SUMMARY */}
                 <View style={styles.dashboardCard}>
                   <View style={styles.dashboardTop}>
@@ -2392,6 +2527,8 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                     confirmed bookings keep their original agreed price.
                   </Text>
                 </View>
+                  </>
+                ) : null}
               </>
             )}
           </ScrollView>
@@ -2407,6 +2544,44 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
             setDobPickerOpen(false);
           }}
         />
+
+        <Modal
+          visible={Boolean(activeTab === 'profile' ? profileError : errorMsg)}
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            setErrorMsg(null);
+            setProfileError(null);
+          }}>
+          <View style={styles.popupOverlay}>
+            <View
+              style={styles.popupCard}
+              accessibilityRole="alert"
+              testID="edit-profile-error-popup">
+              <View style={styles.popupIconWrap}>
+                <AlertCircle size={24} color="#C86D51" />
+              </View>
+              <Text style={styles.popupTitle}>
+                {activeTab === 'pricing'
+                  ? 'Could Not Save Pricing'
+                  : 'Could Not Save Profile'}
+              </Text>
+              <Text style={styles.popupBody}>
+                {activeTab === 'profile' ? profileError : errorMsg}
+              </Text>
+              <TouchableOpacity
+                style={styles.popupBtn}
+                onPress={() => {
+                  setErrorMsg(null);
+                  setProfileError(null);
+                }}
+                accessibilityRole="button"
+                testID="edit-profile-error-popup-close">
+                <Text style={styles.popupBtnText}>OK</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </Modal>
   );
@@ -2919,5 +3094,123 @@ const styles = StyleSheet.create({
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
     color: '#C86D51',
+  },
+  reloginBanner: {
+    backgroundColor: '#EAF2EC',
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: '#16281E',
+    padding: 12,
+    gap: 10,
+  },
+  activatingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FAF4EB',
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: '#E5DCCD',
+    padding: 12,
+    gap: 12,
+  },
+  reloginTextWrap: {
+    flex: 1,
+    gap: 3,
+  },
+  reloginActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  reloginTitle: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13.5,
+    color: '#16281E',
+  },
+  reloginBody: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 12.5,
+    color: '#2C4035',
+    lineHeight: 17,
+  },
+  reloginBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#16281E',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radii.pill,
+  },
+  reloginBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: '#FFFDF9',
+  },
+  reloginSecondaryBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFDF9',
+    borderWidth: 1,
+    borderColor: '#16281E',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radii.pill,
+  },
+  reloginSecondaryBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12.5,
+    color: '#16281E',
+  },
+  popupOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(22, 40, 30, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.xl,
+  },
+  popupCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFDF9',
+    borderRadius: Radii.xl,
+    padding: Spacing.xl,
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#EADBC8',
+  },
+  popupIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FFF1EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  popupTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 18,
+    color: '#16281E',
+    textAlign: 'center',
+  },
+  popupBody: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 14,
+    color: '#4E5D52',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  popupBtn: {
+    marginTop: 6,
+    width: '100%',
+    backgroundColor: '#16281E',
+    borderRadius: Radii.pill,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  popupBtnText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 14,
+    color: '#FFFDF9',
   },
 });

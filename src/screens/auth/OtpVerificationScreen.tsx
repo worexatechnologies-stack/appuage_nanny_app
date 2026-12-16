@@ -14,7 +14,7 @@ import {
   StatusBadge,
 } from '../../components/ui';
 import { usePartner } from '../../context/PartnerContext';
-import { PartnerApiError } from '../../services/api/errors';
+import { PartnerApiError, getSafeErrorMessage } from '../../services/api/errors';
 import { OtpChallengeState, authStyles } from './authStyles';
 
 const OTP_LENGTH = 6;
@@ -28,27 +28,28 @@ interface OtpVerificationScreenProps {
 }
 
 function formatVerifyError(err: unknown): string {
+  const safeMsg = getSafeErrorMessage(err, 'Invalid verification code.');
   if (err instanceof PartnerApiError) {
     if (err.status === 401 || err.code === 'UNAUTHORIZED') {
-      return err.message && !err.message.toLowerCase().includes('session')
-        ? `${err.message} Check your 6-digit code or tap Resend OTP.`
+      return !safeMsg.toLowerCase().includes('session')
+        ? `${safeMsg} Check your 6-digit code or tap Resend OTP.`
         : 'Incorrect or expired OTP. Please check your code or tap Resend OTP.';
     }
     if (err.status === 403 || err.code === 'FORBIDDEN_ROLE') {
       return (
-        err.message ||
+        safeMsg ||
         'This account is suspended or deactivated. Please contact Appuge Partner Support.'
       );
     }
     if (err.status === 409 || err.code === 'CONFLICT') {
       return (
-        err.message ||
+        safeMsg ||
         'An account with this phone number or email already exists. Please sign in instead.'
       );
     }
     if (err.status === 429 || err.code === 'RATE_LIMITED') {
       return (
-        err.message ||
+        safeMsg ||
         (err.retryAfterSeconds
           ? `Too many attempts. Please wait ${err.retryAfterSeconds} seconds and try again.`
           : 'Too many verification attempts. Please wait a minute and try again.')
@@ -56,13 +57,13 @@ function formatVerifyError(err: unknown): string {
     }
     if (err.status === 400 || err.code === 'VALIDATION_ERROR') {
       return (
-        err.message ||
+        safeMsg ||
         'Please enter a valid 6-digit verification code and phone number.'
       );
     }
-    return err.message;
+    return safeMsg;
   }
-  return err instanceof Error ? err.message : 'Invalid verification code.';
+  return safeMsg;
 }
 
 export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
@@ -83,6 +84,15 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [conflictAccountExists, setConflictAccountExists] = useState(false);
   const otpInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const mountedRef = useRef(true);
+  const actionLockRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const focusTimer = setTimeout(() => otpInputRef.current?.focus(), 140);
@@ -100,7 +110,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
   const fullOtp = otpDigits.replace(/\D/g, '').slice(0, OTP_LENGTH);
 
   const handleVerify = async () => {
-    if (loading || resending) {
+    if (actionLockRef.current || loading || resending) {
       return;
     }
     setErrorText(null);
@@ -110,6 +120,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
       return;
     }
 
+    actionLockRef.current = true;
     setLoading(true);
     try {
       await verifyOtp(challenge.apiPhone, fullOtp, challenge.challengeId, {
@@ -123,6 +134,9 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         googleSignupToken: challenge.googleSignupToken,
       });
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       if (err instanceof PartnerApiError) {
         if (err.code === 'RATE_LIMITED' && err.retryAfterSeconds) {
           setResendSeconds(prev => Math.max(prev, err.retryAfterSeconds!));
@@ -133,22 +147,29 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
       }
       setErrorText(formatVerifyError(err));
     } finally {
-      setLoading(false);
+      actionLockRef.current = false;
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleResend = async () => {
-    if (resendSeconds > 0 || loading || resending) {
+    if (actionLockRef.current || resendSeconds > 0 || loading || resending) {
       return;
     }
     setErrorText(null);
     setConflictAccountExists(false);
+    actionLockRef.current = true;
     setResending(true);
     try {
       const res = await requestOtp(
         challenge.apiPhone,
         challenge.mode === 'signup' ? 'register' : 'login',
       );
+      if (!mountedRef.current) {
+        return;
+      }
       const demoOtp = res.demoOtp ?? res.demoHint;
       setOtpDigits('');
       setResendSeconds(RESEND_COOLDOWN_SECONDS);
@@ -160,6 +181,9 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         demoOtp,
       });
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       if (
         err instanceof PartnerApiError &&
         err.code === 'RATE_LIMITED' &&
@@ -169,7 +193,10 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
       }
       setErrorText(formatVerifyError(err));
     } finally {
-      setResending(false);
+      actionLockRef.current = false;
+      if (mountedRef.current) {
+        setResending(false);
+      }
     }
   };
 

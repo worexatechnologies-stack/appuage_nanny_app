@@ -183,11 +183,13 @@ export const PhoneAuthScreen: React.FC = () => {
             <NannyLoginScreen
               countryCode={countryCode}
               onOpenCountryPicker={() => setCountryPickerOpen(true)}
-              onOtpSent={setOtpChallenge}
               onSwitchToSignUp={() => {
                 setGoogleSignupPrefill(null);
                 setOtpChallenge(null);
                 setAuthMode('SIGNUP');
+              }}
+              onOtpRequired={challenge => {
+                setOtpChallenge(challenge);
               }}
               onGoogleNeedsRegistration={info => {
                 setGoogleSignupPrefill({
