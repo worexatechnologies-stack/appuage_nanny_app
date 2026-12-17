@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, CheckCircle2 } from 'lucide-react-native';
+import { Bell, CheckCircle2, Clock } from 'lucide-react-native';
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import {
   AnimatedOnlineToggle,
@@ -40,6 +40,7 @@ export const OfflineHomeScreen: React.FC = () => {
     isUpdatingAvailability,
     availabilityError,
     toggleOnlineStatus,
+    activeOfflineSession,
     openNotificationsCentre,
     openProfileWizard,
     openVerificationCentre,
@@ -292,6 +293,36 @@ export const OfflineHomeScreen: React.FC = () => {
             onToggle={toggleOnlineStatus}
             testID="offline-availability-switch"
           />
+
+          {activeOfflineSession ? (
+            <View
+              style={styles.offlineReasonCard}
+              testID="offline-active-reason-card">
+              <View style={styles.offlineReasonHeader}>
+                <View style={styles.offlineReasonBadge}>
+                  <Clock size={13} color={Colors.forestDeep} />
+                  <Text style={styles.offlineReasonBadgeText}>
+                    Offline Reason
+                  </Text>
+                </View>
+                <Text style={styles.offlineReasonTime}>
+                  Since{' '}
+                  {new Date(activeOfflineSession.offlineAtIso).toLocaleTimeString(
+                    [],
+                    { hour: '2-digit', minute: '2-digit' },
+                  )}
+                </Text>
+              </View>
+              <Text style={styles.offlineReasonTitle}>
+                {activeOfflineSession.reason}
+              </Text>
+              {activeOfflineSession.note ? (
+                <Text style={styles.offlineReasonNote}>
+                  {activeOfflineSession.note}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
 
           {restrictionMessage ? (
             <View style={styles.restrictionNotice}>
@@ -668,5 +699,47 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     color: Colors.inkSecondary,
     lineHeight: 19,
+  },
+  offlineReasonCard: {
+    width: '100%',
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.md,
+    gap: 6,
+    ...Shadows.soft,
+  },
+  offlineReasonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  offlineReasonBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.softAqua,
+  },
+  offlineReasonBadgeText: {
+    ...Typography.captionStrong,
+    color: Colors.forestDeep,
+  },
+  offlineReasonTime: {
+    ...Typography.caption,
+    color: Colors.inkMuted,
+  },
+  offlineReasonTitle: {
+    ...Typography.bodyStrong,
+    color: Colors.midnightNavy,
+  },
+  offlineReasonNote: {
+    ...Typography.caption,
+    color: Colors.inkSecondary,
+    lineHeight: 18,
   },
 });

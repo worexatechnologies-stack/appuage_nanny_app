@@ -29,6 +29,8 @@ import {
   ManagedBooking,
   NannyIncident,
   NannyPreferences,
+  OfflineReasonOption,
+  OfflineSessionRecord,
   PartnerNotification,
   PartnerPerformanceMetrics,
   PartnerProfile,
@@ -353,6 +355,9 @@ interface PartnerContextValue {
 
   refreshWorkspace: () => Promise<void>;
   toggleOnlineStatus: (desiredOnline: boolean) => Promise<void>;
+  confirmGoOffline: (reason: OfflineReasonOption, note?: string) => Promise<void>;
+  activeOfflineSession: OfflineSessionRecord | null;
+  offlineHistory: OfflineSessionRecord[];
   updatePreferences: (
     updates: Partial<
       Pick<
@@ -415,6 +420,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     useState(getDevelopmentPreviewEnabled);
   const [selectedPreviewNannyId, setSelectedPreviewNannyId] =
     useState<string | null>('preview-lakshmi');
+  const [previewAvailabilityByNannyId, setPreviewAvailabilityByNannyId] =
+    useState<Record<string, boolean>>({});
+  const [activeOfflineSessionByNannyId, setActiveOfflineSessionByNannyId] =
+    useState<Record<string, OfflineSessionRecord | null>>({});
+  const [offlineHistoryByNannyId, setOfflineHistoryByNannyId] =
+    useState<Record<string, OfflineSessionRecord[]>>({});
   const [authMode, setAuthMode] = useState<AuthMode>('LOGIN');
   const [session, setSession] = useState<PartnerSession | null>(null);
   const [pendingSignup, setPendingSignup] =
@@ -465,7 +476,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     setSessionLocationUpdatedAt(
       new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     );
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
   const openActiveSession = useCallback(
     (bookingId: string) => setActiveSessionBookingId(bookingId),
     [],
@@ -535,7 +548,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       authAbortControllerRef.current = new AbortController();
     }
     return authAbortControllerRef.current.signal;
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const bumpSessionEpochAndAbort = useCallback(() => {
     sessionEpochRef.current += 1;
@@ -551,7 +566,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     upgradeInFlightMapRef.current.clear();
     consumedUpgradeTokensRef.current.clear();
     notApprovedTokensRef.current.clear();
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const showBanner = useCallback(
     (tone: 'success' | 'error' | 'info', text: string) => {
@@ -666,7 +683,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     setReviewsModalVisible(false);
     setSelectedEnquiryIdFromNav(null);
     setInFlightEnquiryIds({});
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const clearAccountStorageAndCaches = useCallback(
     async (targetSession: PartnerSession | null) => {
@@ -1818,7 +1837,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const setDevelopmentPreviewEnabledValue = useCallback((enabled: boolean) => {
     const next = setDevelopmentPreviewEnabled(enabled);
     setDevelopmentPreviewEnabledState(next);
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const selectPreviewNanny = useCallback((nannyId: string) => {
     if (!isDevelopmentPreviewAvailable) {
@@ -1829,10 +1850,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     setSelectedPreviewNannyId(selected.id);
+    const savedOnline = previewAvailabilityByNannyId[selected.id];
     setProfile({
       ...selected.profile,
       profileSubmitted: true,
-      isOnline: true,
+      isOnline: savedOnline !== undefined ? savedOnline : true,
     });
     setEnquiries(PREVIEW_REQUESTS.map(request => ({
       ...request,
@@ -1864,7 +1886,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     setDevelopmentPreviewEnabled(true);
     setDevelopmentPreviewEnabledState(true);
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const resetPreviewNanny = useCallback(() => {
     selectPreviewNanny('preview-lakshmi');
@@ -1975,7 +1999,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     setAuthMode('LOGIN');
     setPhase('AUTH');
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const submitFullRegistration = useCallback(
     async (
@@ -2206,7 +2232,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const openProfileWizard = useCallback(() => {
     setPhase('REGISTRATION');
-  }, []);
+  }, [
+    previewAvailabilityByNannyId,
+  ]);
 
   const uploadProfilePhoto = useCallback(
     async (asset: {
@@ -2392,9 +2420,39 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     await loadWorkspaceForSession(session, false);
   }, [session, loadWorkspaceForSession]);
 
+  const activeNannyKey = selectedPreviewNannyId || profile?.id || 'default';
+  const activeOfflineSession = activeOfflineSessionByNannyId[activeNannyKey] ?? null;
+  const offlineHistory = offlineHistoryByNannyId[activeNannyKey] ?? [];
+
+  const markLocalReturnOnline = useCallback(
+    (nannyKey: string) => {
+      const nowIso = new Date().toISOString();
+      setPreviewAvailabilityByNannyId(prev => ({ ...prev, [nannyKey]: true }));
+      setActiveOfflineSessionByNannyId(prev => {
+        const active = prev[nannyKey];
+        if (!active) {
+          return prev;
+        }
+        setOfflineHistoryByNannyId(histPrev => {
+          const list = histPrev[nannyKey] ?? [];
+          return {
+            ...histPrev,
+            [nannyKey]: list.map(item =>
+              item.id === active.id && !item.onlineAtIso
+                ? { ...item, onlineAtIso: nowIso }
+                : item,
+            ),
+          };
+        });
+        return { ...prev, [nannyKey]: null };
+      });
+    },
+    [],
+  );
+
   const toggleOnlineStatus = useCallback(
     async (desiredOnline: boolean) => {
-      if (!session || !profile) {
+      if (!profile || (!session && !developmentPreviewEnabledState)) {
         return;
       }
       if (
@@ -2413,17 +2471,27 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
             isOnline: desiredOnline,
           };
           setProfile(previewProfile);
+          setPreviewAvailabilityByNannyId(prev => ({
+            ...prev,
+            [activeNannyKey]: desiredOnline,
+          }));
+          if (desiredOnline) {
+            markLocalReturnOnline(activeNannyKey);
+          }
           triggerHaptic('selection', reduceMotion);
           showBanner(
             'success',
             desiredOnline
-              ? 'Preview: availability enabled for UI testing.'
-              : 'Preview: availability disabled for UI testing.',
+              ? 'You are now Online and visible to families.'
+              : 'You are now Offline.',
           );
         } finally {
           availabilityUpdateInFlightRef.current = false;
           setIsUpdatingAvailability(false);
         }
+        return;
+      }
+      if (!session) {
         return;
       }
 
@@ -2502,6 +2570,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           await localPreferenceStorage.savePartnerProfile(updated);
         }
         setProfile(updated);
+        if (desiredOnline) {
+          markLocalReturnOnline(activeNannyKey);
+        }
         realtimeChannel.sendAvailabilityChanged?.({
           isOnline: desiredOnline,
           locality: profile.serviceAreas[0],
@@ -2531,15 +2602,48 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     },
     [
+      activeNannyKey,
       session,
       profile,
       connectionState,
       reduceMotion,
       showBanner,
       developmentPreviewEnabledState,
+      markLocalReturnOnline,
       runWithSessionUpgrade,
       loadWorkspaceForSession,
     ],
+  );
+
+  const confirmGoOffline = useCallback(
+    async (reason: OfflineReasonOption, note?: string) => {
+      if (!profile) {
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const record: OfflineSessionRecord = {
+        id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        nannyId: profile.id,
+        reason,
+        note: note?.trim() ? note.trim() : undefined,
+        offlineAtIso: nowIso,
+        onlineAtIso: null,
+      };
+      setActiveOfflineSessionByNannyId(prev => ({
+        ...prev,
+        [activeNannyKey]: record,
+      }));
+      setOfflineHistoryByNannyId(prev => ({
+        ...prev,
+        [activeNannyKey]: [record, ...(prev[activeNannyKey] ?? [])],
+      }));
+      setPreviewAvailabilityByNannyId(prev => ({
+        ...prev,
+        [activeNannyKey]: false,
+      }));
+      await toggleOnlineStatus(false);
+    },
+    [activeNannyKey, profile, toggleOnlineStatus],
   );
 
   const updatePreferences = useCallback(
@@ -3411,6 +3515,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       submitVerificationForReview,
       refreshWorkspace,
       toggleOnlineStatus,
+      confirmGoOffline,
+      activeOfflineSession,
+      offlineHistory,
       updatePreferences,
       updateNotificationPrefs,
       expressEnquiryInterest,
@@ -3524,6 +3631,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       submitVerificationForReview,
       refreshWorkspace,
       toggleOnlineStatus,
+      confirmGoOffline,
+      activeOfflineSession,
+      offlineHistory,
       updatePreferences,
       updateNotificationPrefs,
       expressEnquiryInterest,

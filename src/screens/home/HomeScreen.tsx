@@ -62,6 +62,7 @@ import {
 } from '../../utils/formatting';
 import { CustomerEnquiry } from '../../types/domain';
 import { OfflineHomeScreen } from './OfflineHomeScreen';
+import { OfflineReasonModal } from '../../components/availability/OfflineReasonModal';
 import { buildHomeTimeline } from '../../data/frontendPreviewData';
 
 interface HomeScreenProps {
@@ -174,6 +175,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     inFlightEnquiryIds,
     refreshWorkspace,
     toggleOnlineStatus,
+    confirmGoOffline,
     acceptBookingRequest,
     openActiveSession,
     startBookingWork,
@@ -209,6 +211,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
   const [detailRequest, setDetailRequest] = useState<CustomerEnquiry | null>(
     null,
   );
+  const [offlineReasonOpen, setOfflineReasonOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
 
   useEffect(() => {
@@ -527,6 +530,10 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               onToggle={nextVal => {
                 if (nextVal && !isEligibleForEnquiries) {
                   handleLockedToggleTap();
+                  return;
+                }
+                if (!nextVal) {
+                  setOfflineReasonOpen(true);
                   return;
                 }
                 toggleOnlineStatus(nextVal);
@@ -1416,6 +1423,16 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </GentleEntrance>
       </ScrollView>
+
+      <OfflineReasonModal
+        visible={offlineReasonOpen}
+        loading={isUpdatingAvailability}
+        onCancel={() => setOfflineReasonOpen(false)}
+        onConfirm={async (reason, note) => {
+          await confirmGoOffline(reason, note);
+          setOfflineReasonOpen(false);
+        }}
+      />
 
       {/* REQUEST DETAIL SHEET (no exact address or private phone exposed) */}
       <Modal

@@ -807,6 +807,27 @@ export interface PartnerRegistrationDraft {
   lastSavedAt?: string;
 }
 
+export const OFFLINE_REASON_OPTIONS = [
+  'Personal work',
+  'Taking a break',
+  'Not feeling well',
+  'Family responsibility',
+  'Traveling',
+  'No longer available today',
+  'Other',
+] as const;
+
+export type OfflineReasonOption = (typeof OFFLINE_REASON_OPTIONS)[number];
+
+export interface OfflineSessionRecord {
+  id: string;
+  nannyId: string;
+  reason: OfflineReasonOption;
+  note?: string;
+  offlineAtIso: string;
+  onlineAtIso?: string | null;
+}
+
 export function isChildcareBooking(
   record: { recordKind?: string } | null | undefined,
 ): boolean {

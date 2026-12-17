@@ -35,6 +35,7 @@ import {
   WEEK_DAYS,
 } from '../../data/constants';
 import { MainTabRoute, usePartner } from '../../context/PartnerContext';
+import { OfflineReasonModal } from '../../components/availability/OfflineReasonModal';
 import {
   ChildAgeGroup,
   DayKey,
@@ -56,6 +57,8 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
     isUpdatingAvailability,
     availabilityError,
     toggleOnlineStatus,
+    confirmGoOffline,
+    offlineHistory,
     updatePreferences,
     openVerificationCentre,
     openSubscriptionModal,
@@ -64,6 +67,7 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
   const [activeDays, setActiveDays] = useState<DayKey[]>(
     profile?.workingHours.activeDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
   );
+  const [offlineReasonOpen, setOfflineReasonOpen] = useState(false);
   const [startTime, setStartTime] = useState(
     profile?.workingHours.startTime || '08:00 AM',
   );
@@ -228,6 +232,10 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
                 } else {
                   openSubscriptionModal();
                 }
+                return;
+              }
+              if (!nextVal) {
+                setOfflineReasonOpen(true);
                 return;
               }
               toggleOnlineStatus(nextVal);
@@ -431,8 +439,72 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
             loading={saving}
             testID="avail-save-btn"
           />
+
+          <View style={styles.section} testID="avail-offline-history">
+            <View style={styles.sectionHeader}>
+              <Text style={Typography.label}>OFFLINE HISTORY</Text>
+              <Text style={Typography.caption}>
+                {offlineHistory.length}{' '}
+                {offlineHistory.length === 1 ? 'session' : 'sessions'}
+              </Text>
+            </View>
+            {offlineHistory.length === 0 ? (
+              <Text style={styles.historyEmptyText}>
+                No offline sessions recorded yet for this profile.
+              </Text>
+            ) : (
+              <View style={styles.historyList}>
+                {offlineHistory.map(item => (
+                  <View
+                    key={item.id}
+                    style={styles.historyRow}
+                    testID={`offline-history-item-${item.id}`}>
+                    <View style={styles.historyTopRow}>
+                      <Text style={styles.historyReason}>{item.reason}</Text>
+                      <Text style={styles.historyStatus}>
+                        {item.onlineAtIso ? 'Returned Online' : 'Currently Offline'}
+                      </Text>
+                    </View>
+                    {item.note ? (
+                      <Text style={styles.historyNote}>{item.note}</Text>
+                    ) : null}
+                    <Text style={styles.historyMeta}>
+                      Offline:{' '}
+                      {new Date(item.offlineAtIso).toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {item.onlineAtIso
+                        ? `  ·  Online: ${new Date(item.onlineAtIso).toLocaleString(
+                            [],
+                            {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            },
+                          )}`
+                        : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
         </GentleEntrance>
       </ScrollView>
+
+      <OfflineReasonModal
+        visible={offlineReasonOpen}
+        loading={isUpdatingAvailability}
+        onCancel={() => setOfflineReasonOpen(false)}
+        onConfirm={async (reason, note) => {
+          await confirmGoOffline(reason, note);
+          setOfflineReasonOpen(false);
+        }}
+      />
 
       <TimeSlotPickerModal
         visible={pickerSide !== null}
@@ -598,5 +670,43 @@ const styles = StyleSheet.create({
   rateRow: {
     flexDirection: 'row',
     gap: Spacing.sm,
+  },
+  historyEmptyText: {
+    ...Typography.caption,
+    color: Colors.inkSecondary,
+  },
+  historyList: {
+    gap: Spacing.sm,
+  },
+  historyRow: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.md,
+    gap: 4,
+  },
+  historyTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  historyReason: {
+    ...Typography.bodyStrong,
+    color: Colors.midnightNavy,
+    flex: 1,
+  },
+  historyStatus: {
+    ...Typography.captionStrong,
+    color: Colors.forestDeep,
+  },
+  historyNote: {
+    ...Typography.caption,
+    color: Colors.inkSecondary,
+  },
+  historyMeta: {
+    ...Typography.caption,
+    color: Colors.inkMuted,
   },
 });
