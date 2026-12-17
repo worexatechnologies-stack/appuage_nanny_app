@@ -101,12 +101,12 @@ const styles = StyleSheet.create({
     minHeight: MIN_TOUCH_TARGET,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
-    borderRadius: Radii.md,
+    borderRadius: Radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primary: {
-    backgroundColor: Colors.forestDeep,
+    backgroundColor: Colors.forest,
     ...Shadows.soft,
   },
   terracotta: {

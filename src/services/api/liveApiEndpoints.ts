@@ -13,6 +13,7 @@ export const LIVE_API_PATHS = {
     logout: '/api/v1/partner/auth/logout',
     logoutAll: '/api/v1/partner/auth/logout-all',
     register: '/api/v1/partner/auth/register',
+    checkAvailability: '/api/nanny-auth/check-availability',
   },
   nannyAuth: {
     register: '/api/v1/auth/nanny/register',
@@ -28,6 +29,7 @@ export const LIVE_API_PATHS = {
   nanny: {
     me: '/api/v1/nanny/me',
     profile: '/api/v1/nanny/profile',
+    applicationDraft: '/api/v1/nanny/application/draft',
     applicationSubmit: '/api/v1/nanny/application/submit',
     applications: '/api/v1/nanny/applications',
     kycUpload: '/api/v1/nanny/kyc/upload',

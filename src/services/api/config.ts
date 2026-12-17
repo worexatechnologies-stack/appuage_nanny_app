@@ -20,8 +20,7 @@ function readEnvString(key: string): string | null {
   return val ? val : null;
 }
 
-const DEFAULT_API_BASE_URL: string | null =
-  'https://lewis-misc-dog-dividend.trycloudflare.com';
+const DEFAULT_API_BASE_URL: string | null = null;
 
 export const NANNY_LIVE_WS_PATH = '/api/v1/nannies/live';
 

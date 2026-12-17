@@ -24,12 +24,12 @@ import { MyBookingsScreen } from '../screens/bookings/MyBookingsScreen';
 import { PaymentsScreen } from '../screens/payments/PaymentsScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { CustomBottomTabBar } from '../components/navigation/CustomBottomTabBar';
-import { VerificationCentreModal } from '../components/verification/VerificationCentreModal';
 import { NotificationsModal } from '../components/notifications/NotificationsModal';
 import { PaymentsModal } from '../components/payments/PaymentsModal';
 import { SubscriptionModal } from '../components/subscription/SubscriptionModal';
 import { AvailabilityModal } from '../components/availability/AvailabilityModal';
 import { ReviewsModal } from '../components/reviews/ReviewsModal';
+import { VerificationCentreModal } from '../components/verification/VerificationCentreModal';
 import { parsePartnerDeepLink } from '../services/deepLinkService';
 
 const IS_TEST =
@@ -130,8 +130,17 @@ const ProfileTabRoute: React.FC = () => (
 );
 
 const PartnerTabBar: React.FC<BottomTabBarProps> = props => {
-  const { enquiries, profile, isEligibleForEnquiries } = usePartner();
-  const availabilityOffline = Boolean(profile && !profile.isOnline);
+  const {
+    enquiries,
+    profile,
+    isEligibleForEnquiries,
+    developmentPreviewEnabled,
+  } = usePartner();
+  const availabilityOffline = Boolean(
+    profile &&
+      !profile.isOnline &&
+      !developmentPreviewEnabled,
+  );
   const newEnquiryCount =
     isEligibleForEnquiries && profile?.isOnline
     ? enquiries.filter(e => e.status === 'NEW').length
@@ -173,6 +182,7 @@ export const PartnerAppRoot: React.FC = () => {
     openReviewsModal,
     closeReviewsModal,
     setSelectedEnquiryIdFromNav,
+    developmentPreviewEnabled,
   } = usePartner();
 
   const [splashDone, setSplashDone] = useState(IS_TEST);
@@ -230,7 +240,9 @@ export const PartnerAppRoot: React.FC = () => {
     setSelectedEnquiryIdFromNav,
   ]);
 
-  const isApprovedNanny = profile?.verification.overallState === 'APPROVED';
+  const isApprovedNanny =
+    developmentPreviewEnabled ||
+    profile?.verification.overallState === 'APPROVED';
 
   const handleRouteNotification = useCallback(
     (item: PartnerNotification) => {
@@ -364,17 +376,6 @@ export const PartnerAppRoot: React.FC = () => {
         ) : null}
       </Modal>
 
-        {verificationModalVisible ? (
-          <VerificationCentreModal
-            visible={verificationModalVisible}
-            onClose={closeVerificationCentre}
-            onContactSupport={() => {
-              closeVerificationCentre();
-              navigateMainTab('Profile');
-            }}
-          />
-        ) : null}
-
         {notificationsModalVisible ? (
           <NotificationsModal
             visible={notificationsModalVisible}
@@ -395,6 +396,13 @@ export const PartnerAppRoot: React.FC = () => {
           <SubscriptionModal
             visible={subscriptionModalVisible}
             onClose={closeSubscriptionModal}
+          />
+        ) : null}
+
+        {verificationModalVisible ? (
+          <VerificationCentreModal
+            visible
+            onClose={closeVerificationCentre}
           />
         ) : null}
 

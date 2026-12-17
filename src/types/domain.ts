@@ -261,7 +261,9 @@ export interface PartnerProfile {
   role: PartnerRole;
   fullName: string;
   phone: string;
+  alternatePhone?: string | null;
   email?: string;
+  referencesNotApplicable?: boolean;
   city: string;
   eligibilityConfirmed: boolean;
   profileCompletionPct: number;
@@ -491,7 +493,7 @@ export interface CustomerEnquiry {
   expiresAtLabel?: string;
   expiresAtIso?: string;
   requiredExperienceLabel?: string;
-  preferredLanguage?: string;
+  preferredLanguage?: string | null;
   proposedEarningsPaise?: number;
   startTimeIso?: string;
   endTimeIso?: string;
@@ -527,7 +529,7 @@ export interface BroadcastCustomerRequestInput {
   timeText: string;
   durationLabel: string;
   requiredSkills: string[];
-  preferredLanguage?: string;
+  preferredLanguage?: string | null;
   shortSummary: string;
   customerPreferences: string[];
   proposedEarningsPaise?: number;
@@ -636,6 +638,7 @@ export type HomeWorkspaceState =
 export type NotificationCategory =
   | 'VERIFICATION'
   | 'SUBSCRIPTION'
+  | 'PAYMENT'
   | 'ENQUIRY'
   | 'ACCOUNT';
 
@@ -739,6 +742,7 @@ export interface PartnerRegistrationDraft {
   fullName: string;
   email?: string;
   phone?: string;
+  alternatePhone?: string | null;
   dateOfBirth?: string | null;
   gender?: string | null;
   address?: string | null;
@@ -758,14 +762,39 @@ export interface PartnerRegistrationDraft {
   experienceYears: number;
   previousExperience?: string | null;
   languages: string[];
+  preferredLanguage?: string | null;
   preferredCare: PreferredCareType[];
   careTypes?: string[];
   ageGroups?: string[];
+  preferredWorkType?: 'Full Time' | 'Part Time' | 'Live-in Nanny' | string | null;
+  workArrangements?: Array<
+    'part_time_hourly' | 'full_time_day' | 'night_overnight' | 'live_in'
+  >;
+  pricingPreferences?: {
+    hourlyRate?: number;
+    eightHourRate?: number;
+    twelveHourRate?: number;
+    dayShiftMonthlySalary?: number;
+    nightShiftRate?: number;
+    nightShiftMonthlySalary?: number;
+    liveInMonthlySalary?: number;
+  };
   serviceAreas: string[];
   bio: string;
   availabilityDays?: string[];
   availabilityTimings?: string[];
   availabilitySummary?: string;
+  referencesNotApplicable?: boolean;
+  referenceContacts?: Array<{
+    contactName?: string;
+    familyOrRole?: string;
+    name?: string;
+    relation?: string;
+    role?: string;
+    phone?: string;
+    durationText?: string;
+    city?: string;
+  }>;
   kycFiles?: {
     policeVerification?: DraftFileAsset;
     medicalFitness?: DraftFileAsset;

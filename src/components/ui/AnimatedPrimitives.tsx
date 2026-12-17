@@ -158,7 +158,7 @@ export const AnimatedOnlineToggle: React.FC<AnimatedOnlineToggleProps> = ({
               styles.toggleSub,
               isOnline && styles.toggleSubOnline,
             ]}
-            numberOfLines={1}>
+            numberOfLines={2}>
             {subtitle}
           </Text>
         </View>

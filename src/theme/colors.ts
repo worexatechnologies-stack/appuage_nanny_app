@@ -1,97 +1,99 @@
 /**
- * Appuge Nanny Partner — Official Brand Color System
+ * Appuge Nanny Partner — Green & Cream Brand Color System
  *
- * Derived from the official Appuge Mother & Child Crimson Logo:
- * - Brand Crimson #C62E3E
- * - Coral Rose #DF4C5D
- * - Soft Rose Blush #FCE8EB / #FDF2F4
- * - Warm Porcelain Background #FFFBFB
+ * Tuned to the permanent Doctor Partner visual reference:
+ * - Deep Forest Green #263D37
+ * - Primary Sage Green #557F73
+ * - Muted Sage #78998C
+ * - Soft Sage #E7EFEB
+ * - Light Sage #F0F4F0
+ * - Warm Cream #F8F6EF
  * - White Surface #FFFFFF
- * - Deep Espresso-Plum Ink #231418
- * - Muted Rose-Slate Ink #7B646B
- * - Rose-Silver Borders #EADCDF
- * - Champagne Gold #C5A46D
+ * - Input Grey #F0F0F0
+ * - Primary Text #26312F
+ * - Secondary Text #58615E
+ * - Muted Text #89918E
+ * - Border #E2E5E1
  */
 
 export const Colors = {
   // Background & Layered Surfaces
-  ivory: '#FFFBFB',
-  ivoryWarm: '#FDF2F4',
-  ivoryDeep: '#F7DFE3',
+  ivory: '#F8F6EF',
+  ivoryWarm: '#F0F4F0',
+  ivoryDeep: '#E7EFEB',
   surface: '#FFFFFF',
-  surfaceWarm: '#FFF6F7',
-  surfaceMuted: '#FCE8EB',
+  surfaceWarm: '#F8F6EF',
+  surfaceMuted: '#E7EFEB',
+  inputGrey: '#F0F0F0',
 
-  // Core Brand Palette (Appuge Crimson & Rose)
-  midnightNavy: '#C62E3E',
-  slateBlue: '#9E3E4B',
-  softAqua: '#FDF2F4',
+  // Core Brand Palette (Deep Forest & Sage Green)
+  midnightNavy: '#263D37',
+  slateBlue: '#557F73',
+  softAqua: '#E7EFEB',
   champagneGold: '#C5A46D',
-  coolSilver: '#EADCDF',
-  background: '#FFFBFB',
+  coolSilver: '#E2E5E1',
+  background: '#F8F6EF',
 
-  forestDeep: '#C62E3E',
-  forest: '#A82231',
-  forestSoft: '#DF4C5D',
+  forestDeep: '#263D37',
+  forest: '#557F73',
+  forestSoft: '#78998C',
 
-  // Rose & Blush Accents
-  sage: '#9E3E4B',
-  sageDeep: '#7D2935',
-  sageLight: '#F4B6BE',
-  sagePale: '#FDF2F4',
-  sageTint: '#FFF6F7',
+  // Sage Accents
+  sage: '#557F73',
+  sageDeep: '#263D37',
+  sageLight: '#78998C',
+  sagePale: '#E7EFEB',
+  sageTint: '#F0F4F0',
 
-  // Champagne Gold & Coral Accents
+  // Gold & Accent Tokens
   sand: '#C5A46D',
   sandPale: '#FAF3E6',
-  terracotta: '#C62E3E',
-  terracottaDeep: '#9B1D2B',
-  terracottaPale: '#FCECEE',
+  terracotta: '#557F73',
+  terracottaDeep: '#263D37',
+  terracottaPale: '#E7EFEB',
 
-  // Gold Accents
   gold: '#C5A46D',
   goldDeep: '#8B6B35',
   goldPale: '#FAF3E6',
 
   // Accessible Ink Hierarchy
-  inkPrimary: '#231418',
-  inkSecondary: '#543F45',
-  inkMuted: '#7B646B',
-  inkSubtle: '#7B646B',
+  inkPrimary: '#26312F',
+  inkSecondary: '#58615E',
+  inkMuted: '#89918E',
+  inkSubtle: '#89918E',
   inkInverse: '#FFFFFF',
 
   // Hairlines & Borders
-  border: '#EADCDF',
-  borderSubtle: '#F3E8EA',
-  divider: '#EADCDF',
+  border: '#E2E5E1',
+  borderSubtle: '#ECEEEB',
+  divider: '#E2E5E1',
 
   // Semantic Status Tokens
   success: '#2B7A5E',
   warning: '#D4882A',
-  error: '#C62E3E',
-  info: '#9E3E4B',
+  error: '#8B6B35',
+  info: '#557F73',
 
-  verifiedBg: '#EAF5F0',
-  verifiedText: '#2B7A5E',
-  verifiedBorder: '#B9DFD0',
+  verifiedBg: '#E7EFEB',
+  verifiedText: '#263D37',
+  verifiedBorder: '#B9D6C9',
 
-  pendingBg: '#FDF4E6',
-  pendingText: '#9E6B1E',
+  pendingBg: '#FAF3E6',
+  pendingText: '#8B6B35',
   pendingBorder: '#ECD3A1',
 
-  dangerBg: '#FCECEE',
-  dangerText: '#C62E3E',
-  dangerBorder: '#F2BFC5',
+  dangerBg: '#FAF3E6',
+  dangerText: '#8B6B35',
+  dangerBorder: '#ECD3A1',
 
-  offlineBg: '#F6ECEE',
-  offlineText: '#7B646B',
-  offlineBorder: '#EADCDF',
+  offlineBg: '#F0F0F0',
+  offlineText: '#58615E',
+  offlineBorder: '#E2E5E1',
 
   // Compatibility aliases
-  cream: '#FDF2F4',
-  creamLight: '#FFFBFB',
-  forestDark: '#C62E3E',
-  blush: '#EF7B88',
+  cream: '#F8F6EF',
+  creamLight: '#FFFFFF',
+  forestDark: '#263D37',
   goldWarm: '#C5A46D',
   white: '#FFFFFF',
   black: '#000000',

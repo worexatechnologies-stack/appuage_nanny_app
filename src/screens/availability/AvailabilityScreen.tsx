@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +24,7 @@ import {
   AtelierTextInput,
   BottomSheetModal,
   GentleEntrance,
+  NumericKeyboardAccessory,
   SelectionChip,
   TimeSlotPickerModal,
 } from '../../components/ui';
@@ -89,6 +92,13 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
   const [monthlyInr, setMonthlyInr] = useState(
     profile?.expectedRates.monthlyInr ? String(profile.expectedRates.monthlyInr) : '',
   );
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const scrollRatesIntoView = () => {
+    setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }, 140);
+  };
 
   const [pickerSide, setPickerSide] = useState<'start' | 'end' | null>(null);
   const [localitySheetOpen, setLocalitySheetOpen] = useState(false);
@@ -184,10 +194,15 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 56 : 24}>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}>
         <Text style={Typography.screenTitle}>Availability</Text>
 
@@ -380,6 +395,7 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
                   <AtelierTextInput
                     label="HOURLY"
                     value={hourlyInr}
+                    onFocus={scrollRatesIntoView}
                     onChangeText={t => setHourlyInr(t.replace(/\D/g, ''))}
                     keyboardType="number-pad"
                     placeholder="350"
@@ -389,6 +405,7 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
                   <AtelierTextInput
                     label="DAILY"
                     value={dailyInr}
+                    onFocus={scrollRatesIntoView}
                     onChangeText={t => setDailyInr(t.replace(/\D/g, ''))}
                     keyboardType="number-pad"
                     placeholder="2200"
@@ -398,6 +415,7 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
                   <AtelierTextInput
                     label="MONTHLY"
                     value={monthlyInr}
+                    onFocus={scrollRatesIntoView}
                     onChangeText={t => setMonthlyInr(t.replace(/\D/g, ''))}
                     keyboardType="number-pad"
                     placeholder="32000"
@@ -456,7 +474,8 @@ export const AvailabilityScreen: React.FC<AvailabilityScreenProps> = () => {
           onPress={() => setLocalitySheetOpen(false)}
         />
       </BottomSheetModal>
-    </View>
+      <NumericKeyboardAccessory />
+    </KeyboardAvoidingView>
   );
 };
 

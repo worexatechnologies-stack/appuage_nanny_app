@@ -8,6 +8,18 @@ import React, {
   useState,
 } from 'react';
 import { AppState } from 'react-native';
+import {
+  getDevelopmentPreviewEnabled,
+  isDevelopmentPreviewAvailable,
+  setDevelopmentPreviewEnabled,
+} from '../config/developmentPreview';
+import {
+  PREVIEW_BOOKINGS,
+  PREVIEW_NANNIES,
+  PREVIEW_NOTIFICATIONS,
+  PREVIEW_REQUESTS,
+  PreviewNanny,
+} from '../data/frontendPreviewData';
 import { ConnectionState } from '../components/ui/ConnectivityBanner';
 import {
   CustomerEnquiry,
@@ -211,6 +223,12 @@ interface PartnerContextValue {
   clearBanner: () => void;
   clearLocationNotice: () => void;
   completeOnboarding: (target?: 'GET_STARTED' | 'LOGIN') => Promise<void>;
+  checkRegistrationAvailability: (params: {
+    fullName: string;
+    phone: string;
+    email: string;
+    password?: string;
+  }) => Promise<void>;
   requestOtp: (
     phone: string,
     purpose?: 'login' | 'register',
@@ -262,6 +280,13 @@ interface PartnerContextValue {
   } | void>;
   enterDemoSandbox: (preset: DemoSandboxPreset) => Promise<void>;
   approveCurrentDemoAccount: () => Promise<void>;
+  developmentPreviewAvailable: boolean;
+  developmentPreviewEnabled: boolean;
+  setDevelopmentPreviewEnabled: (enabled: boolean) => void;
+  previewNannies: PreviewNanny[];
+  selectedPreviewNannyId: string | null;
+  selectPreviewNanny: (nannyId: string) => void;
+  resetPreviewNanny: () => void;
 
   saveProfileDraft: (draft: PartnerRegistrationDraft) => Promise<void>;
   saveWizardStep: (payload: WizardProfileSavePayload) => Promise<PartnerProfile>;
@@ -386,6 +411,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 }) => {
   const reduceMotion = useReducedMotion();
   const [phase, setPhase] = useState<AppPhase>('BOOTING');
+  const [developmentPreviewEnabledState, setDevelopmentPreviewEnabledState] =
+    useState(getDevelopmentPreviewEnabled);
+  const [selectedPreviewNannyId, setSelectedPreviewNannyId] =
+    useState<string | null>('preview-lakshmi');
   const [authMode, setAuthMode] = useState<AuthMode>('LOGIN');
   const [session, setSession] = useState<PartnerSession | null>(null);
   const [pendingSignup, setPendingSignup] =
@@ -1342,6 +1371,21 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     [],
   );
 
+  const checkRegistrationAvailability = useCallback(
+    async (params: {
+      fullName: string;
+      phone: string;
+      email: string;
+      password?: string;
+    }) => {
+      const gateway = getPartnerGateway(null);
+      if (gateway.checkRegistrationAvailability) {
+        await gateway.checkRegistrationAvailability(params);
+      }
+    },
+    [],
+  );
+
   const requestOtp = useCallback(
     async (phone: string, purpose?: 'login' | 'register') => {
       const gateway = getPartnerGateway(null);
@@ -1771,8 +1815,76 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     ],
   );
 
+  const setDevelopmentPreviewEnabledValue = useCallback((enabled: boolean) => {
+    const next = setDevelopmentPreviewEnabled(enabled);
+    setDevelopmentPreviewEnabledState(next);
+  }, []);
+
+  const selectPreviewNanny = useCallback((nannyId: string) => {
+    if (!isDevelopmentPreviewAvailable) {
+      return;
+    }
+    const selected = PREVIEW_NANNIES.find(nanny => nanny.id === nannyId);
+    if (!selected) {
+      return;
+    }
+    setSelectedPreviewNannyId(selected.id);
+    setProfile({
+      ...selected.profile,
+      profileSubmitted: true,
+      isOnline: true,
+    });
+    setEnquiries(PREVIEW_REQUESTS.map(request => ({
+      ...request,
+      additionalServices:
+        request.id === 'enq-508'
+          ? [{ type: 'COOKING_ASSISTANCE', label: 'Cooking assistance' }]
+          : request.id === 'enq-511'
+            ? [{ type: 'LIGHT_HOUSEKEEPING', label: 'Light housekeeping' }]
+            : [],
+    })));
+    setManagedBookings(PREVIEW_BOOKINGS);
+    setNotifications(PREVIEW_NOTIFICATIONS);
+    setPayments(prev => {
+      if (!prev) {
+        return prev;
+      }
+      const index = PREVIEW_NANNIES.findIndex(nanny => nanny.id === selected.id);
+      const available = 426000 + Math.max(0, index) * 18500;
+      return {
+        ...prev,
+        wallet: {
+          ...prev.wallet,
+          nannyId: selected.profile.id,
+          availableBalancePaise: available,
+          pendingEarningsPaise: 162000 + Math.max(0, index) * 9000,
+          totalEarningsPaise: available + 588000 + Math.max(0, index) * 42000,
+        },
+      };
+    });
+    setDevelopmentPreviewEnabled(true);
+    setDevelopmentPreviewEnabledState(true);
+  }, []);
+
+  const resetPreviewNanny = useCallback(() => {
+    selectPreviewNanny('preview-lakshmi');
+  }, [selectPreviewNanny]);
+
   const enterDemoSandbox = useCallback(
     async (preset: DemoSandboxPreset) => {
+      if (isDevelopmentPreviewAvailable) {
+        const nextPreview = preset === 'verified' || preset === 'unsubscribed';
+        setDevelopmentPreviewEnabled(nextPreview);
+        setDevelopmentPreviewEnabledState(nextPreview);
+        if (nextPreview) {
+          setSelectedPreviewNannyId(
+            preset === 'unsubscribed' ? 'preview-meera' : 'preview-lakshmi',
+          );
+          setEnquiries(PREVIEW_REQUESTS);
+          setManagedBookings(PREVIEW_BOOKINGS);
+          setNotifications(PREVIEW_NOTIFICATIONS);
+        }
+      }
       const res = await demoSandboxGateway.enterDemoSandbox(preset);
       await clearAccountStorageAndCaches(session);
       await persistSessionState(res.session, sessionEpochRef.current);
@@ -2291,6 +2403,29 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       ) {
         return;
       }
+      if (developmentPreviewEnabledState) {
+        availabilityUpdateInFlightRef.current = true;
+        setIsUpdatingAvailability(true);
+        setAvailabilityError(null);
+        try {
+          const previewProfile = {
+            ...profile,
+            isOnline: desiredOnline,
+          };
+          setProfile(previewProfile);
+          triggerHaptic('selection', reduceMotion);
+          showBanner(
+            'success',
+            desiredOnline
+              ? 'Preview: availability enabled for UI testing.'
+              : 'Preview: availability disabled for UI testing.',
+          );
+        } finally {
+          availabilityUpdateInFlightRef.current = false;
+          setIsUpdatingAvailability(false);
+        }
+        return;
+      }
 
       availabilityUpdateInFlightRef.current = true;
       setIsUpdatingAvailability(true);
@@ -2401,6 +2536,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       connectionState,
       reduceMotion,
       showBanner,
+      developmentPreviewEnabledState,
       runWithSessionUpgrade,
       loadWorkspaceForSession,
     ],
@@ -3115,13 +3251,19 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [session, bumpSessionEpochAndAbort, clearLocalSessionState]);
 
   const homeState = useMemo(
-    () => computeHomeWorkspaceState(profile),
-    [profile],
+    () =>
+      developmentPreviewEnabledState
+        ? 'APPROVED_SUB_ACTIVE_OFFLINE'
+        : computeHomeWorkspaceState(profile),
+    [developmentPreviewEnabledState, profile],
   );
 
   const eligible = useMemo(
-    () => isPartnerEligibleForEnquiries(profile),
-    [profile],
+    () =>
+      developmentPreviewEnabledState
+        ? true
+        : isPartnerEligibleForEnquiries(profile),
+    [developmentPreviewEnabledState, profile],
   );
 
   const performanceMetrics = useMemo<PartnerPerformanceMetrics>(() => {
@@ -3146,11 +3288,13 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [managedBookings, profile]);
 
   const isFullSessionReady = Boolean(
-    session && isProfileVerified(profile) && !session.isOnboardingToken,
+    developmentPreviewEnabledState ||
+      (session && isProfileVerified(profile) && !session.isOnboardingToken),
   );
 
   const needsPostApprovalRelogin = Boolean(
-    session?.isOnboardingToken &&
+    !developmentPreviewEnabledState &&
+      session?.isOnboardingToken &&
       isProfileVerified(profile) &&
       sessionUpgradeState === 'relogin_required',
   );
@@ -3167,6 +3311,15 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       sessionUpgradeError,
       isFullSessionReady,
       retryApprovedSessionUpgrade,
+      developmentPreviewEnabledState,
+      setDevelopmentPreviewEnabledValue,
+      developmentPreviewAvailable: isDevelopmentPreviewAvailable,
+      developmentPreviewEnabled: developmentPreviewEnabledState,
+      setDevelopmentPreviewEnabled: setDevelopmentPreviewEnabledValue,
+      previewNannies: PREVIEW_NANNIES,
+      selectedPreviewNannyId,
+      selectPreviewNanny,
+      resetPreviewNanny,
       profile,
       homeState,
       isEligibleForEnquiries: eligible,
@@ -3231,6 +3384,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       clearBanner,
       clearLocationNotice,
       completeOnboarding,
+      checkRegistrationAvailability,
       requestOtp,
       verifyOtp,
       reverifySignupPhoneOtp,
@@ -3343,6 +3497,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       clearBanner,
       clearLocationNotice,
       completeOnboarding,
+      checkRegistrationAvailability,
       requestOtp,
       verifyOtp,
       reverifySignupPhoneOtp,

@@ -72,6 +72,7 @@ import {
 import {
   calculateAgeFromDob,
   calculateNetEarningsPaise,
+  computeDetailedProfileCompletion,
   computeProfileCompletion,
 } from '../../utils/formatting';
 
@@ -136,8 +137,10 @@ export interface WizardProfileSavePayload {
   fullName?: string;
   email?: string;
   phone?: string;
+  alternatePhone?: string;
   dateOfBirth?: string;
   gender?: string;
+  address?: string;
   emergencyContact?: {
     name: string;
     relationship: string;
@@ -154,14 +157,37 @@ export interface WizardProfileSavePayload {
   careTypes?: string[];
   ageGroups?: string[];
   languages?: string[];
+  preferredLanguage?: string;
   qualifications?: string[];
   experienceYears?: number;
+  yearsOfExperience?: string;
+  preferredWorkType?: 'Full Time' | 'Part Time' | 'Live-in Nanny' | string | null;
+  workArrangements?: Array<
+    'part_time_hourly' | 'full_time_day' | 'night_overnight' | 'live_in'
+  >;
+  pricingPreferences?: {
+    hourlyRate?: number;
+    eightHourRate?: number;
+    twelveHourRate?: number;
+    dayShiftMonthlySalary?: number;
+    nightShiftRate?: number;
+    nightShiftMonthlySalary?: number;
+    liveInMonthlySalary?: number;
+  };
   bio?: string;
   availabilitySchedule?: {
     days: string[];
     timings: string[];
     summary: string;
   };
+  referencesNotApplicable?: boolean;
+  referenceContacts?: Array<{
+    contactName: string;
+    familyOrRole: string;
+    phone: string;
+    durationText?: string;
+    city?: string;
+  }>;
   informationAccuracyAccepted?: boolean;
   policeConsentAccepted?: boolean;
 }
@@ -209,6 +235,12 @@ export interface PartnerBackendGateway {
     purpose?: 'login' | 'register',
   ): Promise<OtpRequestResult>;
   verifyOtp(params: VerifyOtpParams): Promise<VerifyOtpResult>;
+  checkRegistrationAvailability?(params: {
+    fullName: string;
+    phone: string;
+    email: string;
+    password?: string;
+  }): Promise<void>;
   registerDraftAccount?(params: RegisterDraftAccountParams): Promise<{
     registered: boolean;
     session: PartnerSession;
@@ -1525,20 +1557,116 @@ function buildProfileFromDraft(
   const base = existing || deepClone(DEMO_INCOMPLETE_PARTNER);
 
   const nextVerification = deepClone(base.verification);
-  if (submitted && nextVerification.overallState === 'NOT_STARTED') {
-    nextVerification.statusHeadline = 'Complete Security Verification';
-    nextVerification.statusMessage =
-      'Upload your 5 verification items so Appuge Trust & Safety can verify your profile.';
+  const nextKycDocuments = deepClone(base.kycDocuments || {});
+
+  if (
+    draft.kycFiles?.identityProof?.uri &&
+    nextVerification.identityProof.status === 'NOT_STARTED'
+  ) {
+    nextVerification.identityProof.status = 'SUBMITTED';
+    nextVerification.identityProof.documentType =
+      nextVerification.identityProof.documentType || 'AADHAAR';
+    if (!nextKycDocuments.identityProof) {
+      nextKycDocuments.identityProof = {
+        fileName: draft.kycFiles.identityProof.fileName,
+        mimeType: draft.kycFiles.identityProof.mimeType,
+        reviewStatus: 'PENDING',
+      };
+    }
   }
 
-  return {
+  if (
+    draft.kycFiles?.addressProof?.uri &&
+    nextVerification.addressProof.status === 'NOT_STARTED'
+  ) {
+    nextVerification.addressProof.status = 'SUBMITTED';
+    if (!nextKycDocuments.addressProof) {
+      nextKycDocuments.addressProof = {
+        fileName: draft.kycFiles.addressProof.fileName,
+        mimeType: draft.kycFiles.addressProof.mimeType,
+        reviewStatus: 'PENDING',
+      };
+    }
+  }
+
+  if (
+    draft.kycFiles?.medicalFitness?.uri &&
+    nextVerification.fitnessVerification.status === 'NOT_STARTED'
+  ) {
+    nextVerification.fitnessVerification.status = 'SUBMITTED';
+    if (!nextKycDocuments.medicalFitness) {
+      nextKycDocuments.medicalFitness = {
+        fileName: draft.kycFiles.medicalFitness.fileName,
+        mimeType: draft.kycFiles.medicalFitness.mimeType,
+        reviewStatus: 'PENDING',
+      };
+    }
+  }
+
+  if (
+    draft.kycFiles?.policeVerification?.uri &&
+    !nextKycDocuments.policeVerification
+  ) {
+    nextKycDocuments.policeVerification = {
+      fileName: draft.kycFiles.policeVerification.fileName,
+      mimeType: draft.kycFiles.policeVerification.mimeType,
+      reviewStatus: 'PENDING',
+    };
+  }
+
+  if (
+    (draft.policeConsentAccepted || submitted) &&
+    nextVerification.backgroundConsent.status === 'NOT_STARTED'
+  ) {
+    nextVerification.backgroundConsent.status = 'SUBMITTED';
+    nextVerification.backgroundConsent.consentSubmitted = true;
+  }
+
+  if (
+    submitted &&
+    nextVerification.employerReferences.status === 'NOT_STARTED'
+  ) {
+    nextVerification.employerReferences.status = draft.previousExperience?.trim()
+      ? 'SUBMITTED'
+      : 'NOT_APPLICABLE';
+    nextVerification.employerReferences.notApplicable =
+      !draft.previousExperience?.trim();
+  }
+
+  if (submitted && nextVerification.overallState === 'NOT_STARTED') {
+    nextVerification.overallState = 'UNDER_REVIEW';
+    nextVerification.statusHeadline = 'Documents Submitted';
+    nextVerification.statusMessage =
+      'Your documents have been submitted successfully. Our admin team is reviewing your profile.';
+  }
+
+  const builtProfile: PartnerProfile = {
     ...base,
     id: session.partnerId,
     phone: session.phone,
+    email: draft.email?.trim() || base.email,
+    alternatePhone: draft.alternatePhone?.trim() || base.alternatePhone,
     photoUri: draft.photoUri ?? base.photoUri,
     fullName: draft.fullName.trim() || base.fullName,
+    dateOfBirth: draft.dateOfBirth || base.dateOfBirth,
+    gender: draft.gender || base.gender,
+    address: draft.address?.trim() || base.address,
+    locality: draft.locality?.trim() || base.locality,
+    pincode: draft.pincode?.trim() || base.pincode,
+    latitude: draft.latitude ?? base.latitude,
+    longitude: draft.longitude ?? base.longitude,
+    serviceRadiusKm: draft.serviceRadiusKm ?? base.serviceRadiusKm,
     city: draft.city || base.city,
     eligibilityConfirmed: draft.eligibilityConfirmed,
+    emergencyContact:
+      draft.emergencyContactName?.trim() || draft.emergencyContactPhone?.trim()
+        ? {
+            name: draft.emergencyContactName?.trim() || '',
+            relationship:
+              draft.emergencyContactRelationship?.trim() || 'Family',
+            phone: draft.emergencyContactPhone?.trim() || '',
+          }
+        : base.emergencyContact,
     profileCompletionPct: submitted ? 100 : computeProfileCompletion(draft),
     profileSubmitted: submitted,
     headline:
@@ -1548,13 +1676,66 @@ function buildProfileFromDraft(
     bio: draft.bio.trim(),
     experienceYears: draft.experienceYears,
     experienceDuration: draft.experienceDuration,
+    previousExperience:
+      draft.previousExperience?.trim() || base.previousExperience,
     skills: draft.skills,
+    qualifications:
+      draft.qualifications && draft.qualifications.length > 0
+        ? draft.qualifications
+        : base.qualifications,
     languages: draft.languages,
+    preferredLanguage:
+      draft.preferredLanguage || draft.languages[0] || base.preferredLanguage,
     preferredCare: draft.preferredCare,
+    careTypes:
+      draft.careTypes && draft.careTypes.length > 0
+        ? draft.careTypes
+        : base.careTypes,
+    ageGroups:
+      draft.ageGroups && draft.ageGroups.length > 0
+        ? draft.ageGroups
+        : base.ageGroups,
+    preferredWorkType: draft.preferredWorkType || base.preferredWorkType,
+    workArrangements:
+      draft.workArrangements && draft.workArrangements.length > 0
+        ? draft.workArrangements
+        : base.workArrangements,
+    hourlyRate: draft.pricingPreferences?.hourlyRate ?? base.hourlyRate,
+    dayShiftMonthlySalary:
+      draft.pricingPreferences?.dayShiftMonthlySalary ??
+      base.dayShiftMonthlySalary,
+    nightShiftRate:
+      draft.pricingPreferences?.nightShiftRate ?? base.nightShiftRate,
+    liveInMonthlySalary:
+      draft.pricingPreferences?.liveInMonthlySalary ?? base.liveInMonthlySalary,
     serviceAreas: draft.serviceAreas,
+    availabilitySchedule: {
+      days:
+        draft.availabilityDays && draft.availabilityDays.length > 0
+          ? draft.availabilityDays
+          : base.availabilitySchedule?.days,
+      timings:
+        draft.availabilityTimings && draft.availabilityTimings.length > 0
+          ? draft.availabilityTimings
+          : base.availabilitySchedule?.timings,
+      summary:
+        draft.availabilitySummary?.trim() || base.availabilitySchedule?.summary,
+    },
+    referencesNotApplicable:
+      draft.referencesNotApplicable ?? base.referencesNotApplicable,
+    informationAccuracyAccepted:
+      draft.informationAccuracyAccepted ?? base.informationAccuracyAccepted,
+    policeConsentAccepted:
+      draft.policeConsentAccepted ?? base.policeConsentAccepted,
     isOnline: false,
+    kycDocuments: nextKycDocuments,
     verification: nextVerification,
   };
+
+  builtProfile.profileCompletionPct =
+    computeDetailedProfileCompletion(builtProfile).percentage;
+
+  return builtProfile;
 }
 
 /**
@@ -1821,6 +2002,33 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       applicationStatus: meState.applicationStatus,
       phoneVerificationToken: res.phoneVerificationToken,
     };
+  }
+
+  public async checkRegistrationAvailability(params: {
+    fullName: string;
+    phone: string;
+    email: string;
+    password?: string;
+  }): Promise<void> {
+    try {
+      await this.http.request<unknown>(
+        LIVE_API_PATHS.partnerAuth.checkAvailability,
+        {
+          method: 'POST',
+          body: {
+            fullName: params.fullName.trim(),
+            phone: params.phone,
+            email: params.email.trim(),
+            ...(params.password ? { password: params.password } : {}),
+          },
+        },
+      );
+    } catch (err) {
+      if (err instanceof PartnerApiError && err.status === 404) {
+        return;
+      }
+      throw err;
+    }
   }
 
   public async registerPartner(
@@ -2375,20 +2583,8 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     session: PartnerSession,
     payload: WizardProfileSavePayload,
   ): Promise<PartnerProfile> {
-    // Strip pricing, work-arrangement rates, or isAvailableForBooking during draft onboarding
+    // Strip live booking visibility toggle during draft onboarding
     const {
-      hourlyRate: _hr,
-      eightHourRate: _ehr,
-      twelveHourRate: _thr,
-      dailyRate: _dr,
-      weeklyRate: _wr,
-      expectedMonthlySalary: _ems,
-      dayShiftMonthlySalary: _dsms,
-      nightShiftRate: _nsr,
-      nightShiftMonthlySalary: _nsms,
-      liveInMonthlySalary: _lims,
-      workArrangements: _wa,
-      arrangementSchedules: _as,
       isAvailableForBooking: _ab,
       ...safePayload
     } = payload as WizardProfileSavePayload & Record<string, unknown>;
@@ -2402,7 +2598,7 @@ class HttpPartnerGateway implements PartnerBackendGateway {
     }
 
     const res = await this.http.request<Record<string, unknown>>(
-      LIVE_API_PATHS.nanny.me,
+      LIVE_API_PATHS.nanny.applicationDraft,
       {
         method: 'POST',
         token: session.accessToken,
@@ -2921,16 +3117,7 @@ class HttpPartnerGateway implements PartnerBackendGateway {
       await localPreferenceStorage.savePartnerProfile(resolved);
       return deepClone(resolved);
     } catch (err) {
-      if (
-        err instanceof PartnerApiError &&
-        (err.code === 'UNAUTHORIZED' ||
-          err.code === 'FORBIDDEN_ROLE' ||
-          err.code === 'VALIDATION_ERROR')
-      ) {
-        throw err;
-      }
-      this.cachedProfilesById.set(session.partnerId, localSubmitted);
-      return deepClone(localSubmitted);
+      throw err;
     }
   }
 

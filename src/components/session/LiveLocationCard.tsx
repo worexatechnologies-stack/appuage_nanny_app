@@ -37,13 +37,17 @@ export const LiveLocationCard: React.FC<LiveLocationCardProps> = ({
     <View style={[styles.heroMapCard, compact && styles.heroMapCardCompact]}>
       <View style={styles.heroMapHeader}>
         <View style={styles.rowGap}>
-          <Navigation size={15} color={Colors.forestDeep} />
-          <Text style={Typography.label}>LIVE NANNY LOCATION</Text>
+          <Navigation size={14} color={Colors.forestDeep} />
+          <Text style={Typography.label} numberOfLines={1}>
+            LIVE NANNY LOCATION
+          </Text>
           {locationActive ? (
             <StatusBadge compact tone="verified" label="LIVE" />
           ) : null}
         </View>
-        <Text style={Typography.caption}>Updated {lastUpdatedAt}</Text>
+        <Text style={styles.updatedText} numberOfLines={1}>
+          Updated {lastUpdatedAt}
+        </Text>
       </View>
 
       <MapContainer
@@ -103,14 +107,21 @@ const styles = StyleSheet.create({
   },
   heroMapHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.xs,
+    gap: 6,
   },
   rowGap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+  },
+  updatedText: {
+    ...Typography.caption,
+    color: Colors.inkMuted,
+    flexShrink: 0,
   },
   heroMapCanvas: {
     height: 190,

@@ -11,7 +11,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, CheckCheck } from 'lucide-react-native';
 import { Colors, MIN_TOUCH_TARGET, Radii, Spacing, Typography } from '../../theme';
-import { EmptyStateView, NotificationRow } from '../ui';
+import {
+  ConfirmationSheet,
+  EmptyStateView,
+  NotificationItem,
+} from '../ui';
 import { PartnerNotification } from '../../types/domain';
 import { usePartner } from '../../context/PartnerContext';
 
@@ -21,9 +25,7 @@ interface NotificationsModalProps {
   onRouteNotification: (item: PartnerNotification) => void;
 }
 
-const FILTER_TABS = ['All'] as const;
-
-type FilterTab = (typeof FILTER_TABS)[number];
+type CategoryTab = 'ALL' | 'BOOKINGS' | 'PAYMENTS' | 'ACCOUNT';
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   visible,
@@ -43,7 +45,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const [locallyReadEnquiryIds, setLocallyReadEnquiryIds] = useState<
     Record<string, boolean>
   >({});
+  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
+  const [pendingDelete, setPendingDelete] = useState<PartnerNotification | null>(
+    null,
+  );
   const [tab, setTab] = useState<'ALL' | 'UNREAD'>('ALL');
+  const [categoryTab, setCategoryTab] = useState<CategoryTab>('ALL');
 
   const mergedNotifications = useMemo<PartnerNotification[]>(() => {
     const enquiryNotifs: PartnerNotification[] = enquiries
@@ -65,17 +72,31 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   }, [enquiries, notifications, locallyReadEnquiryIds]);
 
   const unreadCount = useMemo(
-    () => mergedNotifications.filter(n => !n.isRead).length,
-    [mergedNotifications],
+    () =>
+      mergedNotifications.filter(
+        n => !n.isRead && !dismissedIds[n.id],
+      ).length,
+    [mergedNotifications, dismissedIds],
   );
 
-  const filteredNotifications = useMemo(
-    () =>
+  const filteredNotifications = useMemo(() => {
+    let result =
       tab === 'UNREAD'
         ? mergedNotifications.filter(n => !n.isRead)
-        : mergedNotifications,
-    [mergedNotifications, tab],
-  );
+        : mergedNotifications;
+    if (categoryTab === 'BOOKINGS') {
+      result = result.filter(n => n.category === 'ENQUIRY');
+    } else if (categoryTab === 'PAYMENTS') {
+      result = result.filter(
+        n => n.category === 'PAYMENT' || n.category === 'SUBSCRIPTION',
+      );
+    } else if (categoryTab === 'ACCOUNT') {
+      result = result.filter(
+        n => n.category === 'VERIFICATION' || n.category === 'ACCOUNT',
+      );
+    }
+    return result;
+  }, [mergedNotifications, tab, categoryTab]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -95,7 +116,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     mergedNotifications.forEach(n => {
       if (n.id.startsWith('enq-notif-')) {
         nextEnquiryRead[n.id] = true;
-      } else if (!n.isRead) {
+      } else if (!n.isRead && !dismissedIds[n.id]) {
         apiIds.push(n.id);
       }
     });
@@ -174,13 +195,40 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </View>
         </View>
 
+        <View style={styles.categoryWrap}>
+          {([
+            ['ALL', 'All'],
+            ['BOOKINGS', 'Bookings'],
+            ['PAYMENTS', 'Payments'],
+            ['ACCOUNT', 'Account'],
+          ] as const).map(([key, label]) => (
+            <TouchableOpacity
+              key={key}
+              style={[
+                styles.categoryChip,
+                categoryTab === key && styles.categoryChipActive,
+              ]}
+              onPress={() => setCategoryTab(key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: categoryTab === key }}>
+              <Text
+                style={[
+                  styles.categoryText,
+                  categoryTab === key && styles.categoryTextActive,
+                ]}>
+                {label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {/* Virtualized Notification List */}
         <FlatList
-          data={filteredNotifications}
+          data={filteredNotifications.filter(n => !dismissedIds[n.id])}
           keyExtractor={item => item.id}
           refreshing={Boolean(refreshing)}
           onRefresh={handleRefresh}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { gap: Spacing.sm }]}
           ListEmptyComponent={
             <EmptyStateView
               title="No notifications here"
@@ -188,7 +236,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             />
           }
           renderItem={({ item }) => (
-            <NotificationRow
+            <NotificationItem
               item={item}
               onPress={() => {
                 if (item.id.startsWith('enq-notif-')) {
@@ -199,8 +247,32 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 onClose();
                 onRouteNotification(item);
               }}
+              onDelete={() => {
+                setPendingDelete(item);
+              }}
             />
           )}
+        />
+        <ConfirmationSheet
+          visible={Boolean(pendingDelete)}
+          onClose={() => setPendingDelete(null)}
+          title="Delete notification?"
+          message={
+            pendingDelete
+              ? `Remove "${pendingDelete.title}" from this device?`
+              : 'Remove this notification?'
+          }
+          confirmLabel="Delete"
+          confirmVariant="danger"
+          onConfirm={() => {
+            if (pendingDelete) {
+              setDismissedIds(prev => ({
+                ...prev,
+                [pendingDelete.id]: true,
+              }));
+              setPendingDelete(null);
+            }
+          }}
         />
       </SafeAreaView>
     </Modal>
@@ -308,7 +380,34 @@ const styles = StyleSheet.create({
     color: Colors.inkSecondary,
   },
   segmentTextActive: {
-    color: Colors.dangerText,
+    color: Colors.forestDeep,
+  },
+  categoryWrap: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  categoryChip: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryChipActive: {
+    backgroundColor: Colors.sagePale,
+    borderColor: Colors.forest,
+  },
+  categoryText: {
+    ...Typography.captionStrong,
+    color: Colors.inkSecondary,
+  },
+  categoryTextActive: {
+    color: Colors.forestDeep,
   },
   listContent: {
     padding: Spacing.md,

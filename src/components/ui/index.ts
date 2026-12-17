@@ -9,3 +9,6 @@ export * from './TimeSlotPickerModal';
 export * from './DesignSystemPrimitives';
 export * from './FileSourcePickerSheet';
 export * from './DobPickerSheet';
+export * from './SelectionBottomSheet';
+export * from './PremiumDesignComponents';
+export * from './InlineDropdown';

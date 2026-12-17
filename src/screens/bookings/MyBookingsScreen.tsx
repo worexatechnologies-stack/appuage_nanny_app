@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -43,7 +43,6 @@ import {
   BottomSheetModal,
   EmptyStateView,
   StatusBadge,
-  TimelineStepList,
 } from '../../components/ui';
 import { MainTabRoute, usePartner } from '../../context/PartnerContext';
 import { ManagedBooking, ManagedBookingStatus } from '../../types/domain';
@@ -176,6 +175,9 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
   const [busy, setBusy] = useState(false);
   const [issueSheetOpen, setIssueSheetOpen] = useState(false);
   const [issueDesc, setIssueDesc] = useState('');
+  const [preparationChecks, setPreparationChecks] = useState<
+    Record<string, boolean>
+  >({});
 
   const newRequestCount = useMemo(
     () =>
@@ -290,6 +292,8 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
       setBusy(false);
     }
   };
+
+  const detailScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const handleSendMessage = async () => {
     if (!selectedBooking || !messageInput.trim()) {
@@ -537,9 +541,16 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
           </View>
 
           {selectedBooking ? (
-            <ScrollView
-              contentContainerStyle={styles.modalScroll}
-              showsVerticalScrollIndicator={false}>
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? 56 : 24}>
+              <ScrollView
+                ref={detailScrollRef}
+                contentContainerStyle={styles.modalScroll}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
+                showsVerticalScrollIndicator={false}>
               <View style={styles.detailHero}>
                 <View style={styles.cardTop}>
                   <Text style={[Typography.sectionTitle, { flex: 1 }]}>
@@ -576,49 +587,97 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
 
               {/* WORK TIMELINE */}
               <View style={styles.detailCard}>
-                <Text style={Typography.label}>WORK TIMELINE</Text>
-                <TimelineStepList
-                  items={[
-                    {
-                      id: 'confirmed',
-                      title: 'Booking confirmed',
-                      subtitle: `${selectedBooking.dateLabel} · ${selectedBooking.timeLabel}`,
-                      state:
-                        selectedBooking.status === 'CANCELLED'
-                          ? 'error'
-                          : 'done',
-                    },
-                    {
-                      id: 'started',
-                      title: 'Check-in & work started',
-                      subtitle: selectedBooking.attendance.startedAtIso
-                        ? 'Attendance confirmed'
-                        : 'Tap Start Work when you arrive',
-                      state:
-                        selectedBooking.status === 'ONGOING' ||
-                        selectedBooking.status === 'COMPLETED'
-                          ? 'done'
-                          : selectedBooking.status === 'UPCOMING'
-                            ? 'active'
-                            : 'pending',
-                    },
-                    {
-                      id: 'completed',
-                      title: 'Work completed & earnings credited',
-                      subtitle:
-                        selectedBooking.status === 'COMPLETED'
-                          ? 'Added to My Money'
-                          : 'Mark completed when session ends',
-                      state:
-                        selectedBooking.status === 'COMPLETED'
-                          ? 'done'
-                          : selectedBooking.status === 'ONGOING'
-                            ? 'active'
-                            : 'pending',
-                    },
-                  ]}
-                />
+                <Text style={Typography.label}>BOOKING LIFECYCLE</Text>
+                {[
+                  ['confirmed', 'Booking confirmed', `${selectedBooking.dateLabel} · ${selectedBooking.timeLabel}`],
+                  ['preparation', 'Preparation', 'Review instructions and prepare for the visit'],
+                  ['arrival', 'Arrival & check-in', selectedBooking.attendance.checkedInAtIso ? 'Attendance confirmed' : 'Arrive and request the parent OTP'],
+                  ['started', 'Work started', selectedBooking.attendance.startedAtIso ? 'Session started' : 'Start work after check-in'],
+                  ['completed', 'Work completed', selectedBooking.attendance.completedAtIso ? 'Session completed' : 'Complete after the booked session'],
+                  ['credited', 'Earnings credited', selectedBooking.status === 'COMPLETED' ? 'Added to My Money' : 'After family payment confirmation'],
+                ].map(([id, title, subtitle], index, stages) => {
+                  let state: 'done' | 'active' | 'pending' = 'pending';
+                  if (selectedBooking.status === 'CANCELLED') {
+                    state = id === 'confirmed' ? 'done' : 'pending';
+                  } else if (selectedBooking.status === 'COMPLETED') {
+                    state = 'done';
+                  } else if (selectedBooking.status === 'ONGOING') {
+                    if (index <= 3) state = 'done';
+                    else if (index === 4) state = 'active';
+                  } else if (selectedBooking.status === 'UPCOMING') {
+                    if (index === 0) state = 'done';
+                    else if (index === 1) state = 'active';
+                  }
+                  return (
+                    <View key={id} style={styles.lifecycleRow}>
+                      <View
+                        style={[
+                          styles.lifecycleNode,
+                          state === 'done' && styles.lifecycleNodeDone,
+                          state === 'active' && styles.lifecycleNodeActive,
+                        ]}>
+                        {state === 'done' ? (
+                          <CheckCircle2 size={13} color={Colors.inkInverse} />
+                        ) : state === 'active' ? (
+                          <Clock size={13} color={Colors.forestDeep} />
+                        ) : (
+                          <View style={styles.lifecycleNodeInner} />
+                        )}
+                      </View>
+                      {index < stages.length - 1 ? (
+                        <View style={styles.lifecycleConnector} />
+                      ) : null}
+                      <View style={styles.lifecycleCopy}>
+                        <Text style={Typography.bodyStrong}>{title}</Text>
+                        <Text style={Typography.caption}>{subtitle}</Text>
+                      </View>
+                    </View>
+                  );
+                })}
               </View>
+
+              {selectedBooking.status === 'UPCOMING' ? (
+                <View style={styles.detailCard}>
+                  <Text style={Typography.label}>VISIT PREPARATION</Text>
+                  {[
+                    ['instructions', 'Review family instructions'],
+                    ['schedule', 'Confirm schedule'],
+                    ['requirements', 'Review care requirements'],
+                    ['location', 'Check travel and location'],
+                    ['prepare', 'Prepare for the visit'],
+                  ].map(([key, label]) => {
+                    const checked = Boolean(preparationChecks[`${selectedBooking.id}-${key}`]);
+                    return (
+                      <TouchableOpacity
+                        key={key}
+                        style={styles.checklistRow}
+                        onPress={() =>
+                          setPreparationChecks(prev => ({
+                            ...prev,
+                            [`${selectedBooking.id}-${key}`]: !checked,
+                          }))
+                        }
+                        activeOpacity={0.8}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked }}>
+                        <View
+                          style={[
+                            styles.checklistBox,
+                            checked && styles.checklistBoxChecked,
+                          ]}>
+                          {checked ? (
+                            <CheckCircle2 size={15} color={Colors.inkInverse} />
+                          ) : null}
+                        </View>
+                        <Text style={[Typography.body, { flex: 1 }]}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <Text style={Typography.caption}>
+                    Local preparation checklist · Saved only for this preview session
+                  </Text>
+                </View>
+              ) : null}
 
               {/* UPCOMING / ONGOING: ATTENDANCE & COMMUNICATION */}
               {(selectedBooking.status === 'UPCOMING' ||
@@ -671,6 +730,11 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
                       <TextInput
                         style={styles.msgInput}
                         value={messageInput}
+                        onFocus={() => {
+                          setTimeout(() => {
+                            detailScrollRef.current?.scrollToEnd({ animated: true });
+                          }, 140);
+                        }}
                         onChangeText={setMessageInput}
                         placeholder="Send a short update to the family..."
                         placeholderTextColor={Colors.inkSubtle}
@@ -840,7 +904,8 @@ export const MyBookingsScreen: React.FC<MyBookingsScreenProps> = ({
                   ) : null}
                 </View>
               )}
-            </ScrollView>
+              </ScrollView>
+            </KeyboardAvoidingView>
           ) : null}
 
           <BottomSheetModal
@@ -1089,6 +1154,68 @@ const styles = StyleSheet.create({
     padding: Spacing.base,
     gap: Spacing.sm,
     ...Shadows.soft,
+  },
+  lifecycleRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  lifecycleNode: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.ivoryWarm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lifecycleNodeDone: {
+    backgroundColor: Colors.forest,
+    borderColor: Colors.forest,
+  },
+  lifecycleNodeActive: {
+    backgroundColor: Colors.sagePale,
+    borderColor: Colors.forestDeep,
+  },
+  lifecycleNodeInner: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.inkMuted,
+  },
+  lifecycleConnector: {
+    position: 'absolute',
+    left: 13,
+    top: 40,
+    bottom: -24,
+    width: 1,
+    backgroundColor: Colors.border,
+  },
+  lifecycleCopy: {
+    flex: 1,
+    gap: 2,
+    marginLeft: Spacing.sm,
+  },
+  checklistRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  checklistBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checklistBoxChecked: {
+    backgroundColor: Colors.forest,
+    borderColor: Colors.forest,
   },
   contactRow: {
     flexDirection: 'row',

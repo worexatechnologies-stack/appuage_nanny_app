@@ -47,6 +47,7 @@ import {
   getRemainingTimeLabel,
 } from '../../utils/formatting';
 import { EnquiryDetailModal } from '../../components/enquiries/EnquiryDetailModal';
+import { getRequestMatchSummary } from '../../data/frontendPreviewData';
 
 interface EnquiriesScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
@@ -366,6 +367,7 @@ export const EnquiriesScreen: React.FC<EnquiriesScreenProps> = () => {
         }
         renderItem={({ item: enq, index: idx }) => {
           const isSpotlight = segment === 'NEW' && idx === 0;
+          const matchSummary = getRequestMatchSummary(profile, enq);
           return (
             <View style={styles.listWrap}>
               <TouchableOpacity
@@ -383,6 +385,19 @@ export const EnquiriesScreen: React.FC<EnquiriesScreenProps> = () => {
                       {enq.childAgeGroup.split('(')[0].trim()}
                     </Text>
                   </View>
+                  {enq.status === 'NEW' ? (
+                    <View
+                      style={[
+                        styles.matchBadge,
+                        matchSummary.level === 'Strong match' &&
+                          styles.matchBadgeStrong,
+                      ]}>
+                      <ShieldCheck size={12} color={Colors.forestDeep} />
+                      <Text style={styles.matchBadgeText}>
+                        {matchSummary.level}
+                      </Text>
+                    </View>
+                  ) : null}
                   {(enq.expiresAtIso || enq.expiresAtLabel) &&
                   enq.status === 'NEW' ? (
                     <Text style={styles.expiryHint}>
@@ -612,6 +627,25 @@ const styles = StyleSheet.create({
     ...Typography.captionStrong,
     color: Colors.forestDeep,
   },
+  matchBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.ivoryWarm,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  matchBadgeStrong: {
+    backgroundColor: Colors.sagePale,
+    borderColor: Colors.forest,
+  },
+  matchBadgeText: {
+    ...Typography.captionStrong,
+    color: Colors.forestDeep,
+  },
   expiryHint: {
     ...Typography.captionStrong,
     color: Colors.goldDeep,
@@ -654,10 +688,10 @@ const styles = StyleSheet.create({
   },
   acceptRequestBtn: {
     flex: 1,
-    backgroundColor: '#17243A',
+    backgroundColor: Colors.midnightNavy,
   },
   acceptRequestText: {
-    color: '#FFFFFF',
+    color: Colors.inkInverse,
     fontWeight: '600',
   },
   rejectRequestBtn: {
@@ -665,7 +699,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
   },
   rejectRequestText: {
-    color: '#FFFFFF',
+    color: Colors.inkInverse,
     fontWeight: '600',
   },
   rowTapCue: {

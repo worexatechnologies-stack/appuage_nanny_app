@@ -45,6 +45,10 @@ import {
 } from '../../types/domain';
 import { formatPaiseToINR } from '../../utils/formatting';
 import { WithdrawFlowModal } from './WithdrawFlowModal';
+import {
+  PREVIEW_MONTHLY_EARNINGS,
+  PREVIEW_WEEKLY_EARNINGS,
+} from '../../data/frontendPreviewData';
 
 export type PaymentsTabKey = 'OVERVIEW' | 'EARNINGS' | 'HISTORY';
 type HistoryFilterKey = 'ALL' | 'RECEIVED' | 'WITHDRAWN' | 'WAITING';
@@ -129,8 +133,12 @@ export const PaymentsContent: React.FC<PaymentsContentProps> = ({
     settleDemoPendingEarning,
   } = usePartner();
 
-  const [viewMode, setViewMode] = useState<'MY_MONEY' | 'HISTORY'>(
-    initialTab === 'HISTORY' ? 'HISTORY' : 'MY_MONEY',
+  const [viewMode, setViewMode] = useState<'MY_MONEY' | 'EARNINGS' | 'HISTORY'>(
+    initialTab === 'HISTORY'
+      ? 'HISTORY'
+      : initialTab === 'EARNINGS'
+        ? 'EARNINGS'
+        : 'MY_MONEY',
   );
   const [historyFilter, setHistoryFilter] = useState<HistoryFilterKey>('ALL');
   const [selectedEarning, setSelectedEarning] =
@@ -141,10 +149,18 @@ export const PaymentsContent: React.FC<PaymentsContentProps> = ({
     null,
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [analyticsPeriod, setAnalyticsPeriod] =
+    useState<'WEEKLY' | 'MONTHLY'>('WEEKLY');
 
   useEffect(() => {
     if (visible) {
-      setViewMode(initialTab === 'HISTORY' ? 'HISTORY' : 'MY_MONEY');
+      setViewMode(
+        initialTab === 'HISTORY'
+          ? 'HISTORY'
+          : initialTab === 'EARNINGS'
+            ? 'EARNINGS'
+            : 'MY_MONEY',
+      );
     }
   }, [visible, initialTab]);
 
@@ -339,7 +355,11 @@ export const PaymentsContent: React.FC<PaymentsContentProps> = ({
             <View style={{ flex: 1 }}>
               <View style={styles.titleRow}>
                 <Text style={Typography.screenTitle}>
-                  {viewMode === 'HISTORY' ? 'Payment History' : 'My Money'}
+                  {viewMode === 'HISTORY'
+                    ? 'Payment History'
+                    : viewMode === 'EARNINGS'
+                      ? 'Earnings Analytics'
+                      : 'My Money'}
                 </Text>
                 <DemoMicroBadge visible={session?.mode === 'DEMO'} />
               </View>
@@ -373,6 +393,31 @@ export const PaymentsContent: React.FC<PaymentsContentProps> = ({
             tintColor={Colors.forestDeep}
           />
         }>
+        <View style={styles.modeTabs}>
+          {([
+            ['MY_MONEY', 'My Money'],
+            ['EARNINGS', 'Earnings'],
+            ['HISTORY', 'History'],
+          ] as const).map(([mode, label]) => (
+            <TouchableOpacity
+              key={mode}
+              style={[
+                styles.modeTab,
+                viewMode === mode && styles.modeTabActive,
+              ]}
+              onPress={() => setViewMode(mode)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: viewMode === mode }}>
+              <Text
+                style={[
+                  styles.modeTabText,
+                  viewMode === mode && styles.modeTabTextActive,
+                ]}>
+                {label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         {viewMode === 'MY_MONEY' ? (
           isFirstTimeEmpty ? (
             <GentleEntrance style={styles.stack}>
@@ -502,6 +547,122 @@ export const PaymentsContent: React.FC<PaymentsContentProps> = ({
               </View>
             </GentleEntrance>
           )
+        ) : viewMode === 'EARNINGS' ? (
+          <GentleEntrance style={styles.stack}>
+            <View style={styles.analyticsCard}>
+              <View style={styles.sectionHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={Typography.label}>EARNINGS ANALYTICS</Text>
+                  <Text style={Typography.caption}>
+                    Local preview · no real financial record
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.analyticsFilterRow}>
+                {(['WEEKLY', 'MONTHLY'] as const).map(period => (
+                  <TouchableOpacity
+                    key={period}
+                    style={[
+                      styles.analyticsFilter,
+                      analyticsPeriod === period &&
+                        styles.analyticsFilterActive,
+                    ]}
+                    onPress={() => setAnalyticsPeriod(period)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: analyticsPeriod === period }}>
+                    <Text
+                      style={[
+                        styles.analyticsFilterText,
+                        analyticsPeriod === period &&
+                          styles.analyticsFilterTextActive,
+                      ]}>
+                      {period === 'WEEKLY' ? 'This week' : 'This month'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {(() => {
+                const dataset =
+                  analyticsPeriod === 'WEEKLY'
+                    ? PREVIEW_WEEKLY_EARNINGS
+                    : PREVIEW_MONTHLY_EARNINGS;
+                const maxPaise = Math.max(
+                  ...dataset.map(item => item.paise),
+                  1,
+                );
+                const totalPaise = dataset.reduce(
+                  (sum, item) => sum + item.paise,
+                  0,
+                );
+                return (
+                  <>
+                    <Text style={styles.analyticsHero}>
+                      {formatPaiseToINR(totalPaise)}
+                    </Text>
+                    <View style={styles.chartRow}>
+                      {dataset.map(item => (
+                        <View key={item.label} style={styles.chartColumn}>
+                          <View
+                            style={[
+                              styles.chartBar,
+                              {
+                                height: Math.max(
+                                  18,
+                                  Math.round((item.paise / maxPaise) * 100),
+                                ),
+                              },
+                            ]}
+                          />
+                          <Text style={styles.chartLabel}>{item.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                );
+              })()}
+            </View>
+
+            <View style={styles.infoCard}>
+              <Text style={Typography.label}>COMMISSION BREAKDOWN</Text>
+              <View style={styles.breakRow}>
+                <Text style={Typography.body}>Preview gross earnings</Text>
+                <Text style={Typography.bodyStrong}>
+                  {formatPaiseToINR(
+                    analyticsPeriod === 'WEEKLY'
+                      ? PREVIEW_WEEKLY_EARNINGS.reduce(
+                          (sum, item) => sum + item.paise,
+                          0,
+                        )
+                      : PREVIEW_MONTHLY_EARNINGS.reduce(
+                          (sum, item) => sum + item.paise,
+                          0,
+                        ),
+                  )}
+                </Text>
+              </View>
+              <View style={styles.breakRow}>
+                <Text style={Typography.body}>Service fee preview (10%)</Text>
+                <Text style={styles.feeText}>
+                  -
+                  {formatPaiseToINR(
+                    Math.round(
+                      (analyticsPeriod === 'WEEKLY'
+                        ? PREVIEW_WEEKLY_EARNINGS.reduce(
+                            (sum, item) => sum + item.paise,
+                            0,
+                          )
+                        : PREVIEW_MONTHLY_EARNINGS.reduce(
+                            (sum, item) => sum + item.paise,
+                            0,
+                          )) *
+                        0.1,
+                    ),
+                  )}
+                </Text>
+              </View>
+            </View>
+          </GentleEntrance>
         ) : (
           /* PAYMENT HISTORY VIEW */
           <GentleEntrance style={styles.stack}>
@@ -811,8 +972,96 @@ const styles = StyleSheet.create({
   stack: {
     gap: Spacing.base,
   },
+  modeTabs: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: Spacing.base,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeTabActive: {
+    backgroundColor: Colors.forestDeep,
+    borderColor: Colors.forestDeep,
+  },
+  modeTabText: {
+    ...Typography.captionStrong,
+    color: Colors.inkSecondary,
+  },
+  modeTabTextActive: {
+    color: Colors.inkInverse,
+  },
+  analyticsCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.base,
+    gap: Spacing.md,
+  },
+  analyticsFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  analyticsFilter: {
+    minHeight: 36,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  analyticsFilterActive: {
+    backgroundColor: Colors.forestDeep,
+    borderColor: Colors.forestDeep,
+  },
+  analyticsFilterText: {
+    ...Typography.captionStrong,
+    color: Colors.inkSecondary,
+  },
+  analyticsFilterTextActive: {
+    color: Colors.inkInverse,
+  },
+  analyticsHero: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 30,
+    color: Colors.forestDeep,
+  },
+  chartRow: {
+    height: 140,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  chartColumn: {
+    flex: 1,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  chartBar: {
+    width: '72%',
+    minWidth: 12,
+    maxWidth: 32,
+    borderRadius: 8,
+    backgroundColor: Colors.forest,
+  },
+  chartLabel: {
+    ...Typography.caption,
+    marginTop: 6,
+  },
   heroCard: {
-    backgroundColor: '#17243A',
+    backgroundColor: Colors.forestDeep,
     borderRadius: Radii.xl,
     padding: Spacing.lg,
     gap: Spacing.sm,

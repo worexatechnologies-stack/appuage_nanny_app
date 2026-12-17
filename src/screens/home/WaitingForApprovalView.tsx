@@ -3,14 +3,16 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Check, Clock, FileText, Info, ShieldCheck } from 'lucide-react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { GentleEntrance } from '../../components/ui';
-import { FontFamilies, Radii, Shadows, Spacing } from '../../theme';
+import { Colors, FontFamilies, Radii, Shadows, Spacing } from '../../theme';
 
 interface WaitingForApprovalViewProps {
   onOpenVerification?: () => void;
+  statusLabel?: string;
 }
 
 export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
   onOpenVerification,
+  statusLabel = 'PENDING REVIEW',
 }) => {
   return (
     <ScrollView
@@ -20,19 +22,19 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
         {/* Hero Illustration */}
         <View style={styles.illustrationWrap}>
           <Svg width={220} height={150} viewBox="0 0 220 150">
-            <Circle cx={110} cy={80} r={68} fill="#FCE8EC" />
+            <Circle cx={110} cy={80} r={68} fill="#E7EFEB" />
             {/* Clock */}
             <Circle
               cx={150}
               cy={48}
               r={24}
               fill="#FFFFFF"
-              stroke="#B52E46"
+              stroke="#557F73"
               strokeWidth={4}
             />
             <Path
               d="M150 36 V48 L158 53"
-              stroke="#B52E46"
+              stroke="#557F73"
               strokeWidth={3}
               strokeLinecap="round"
               fill="none"
@@ -45,7 +47,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
             />
             <Path
               d="M58 122 C58 90 118 90 118 122 Z"
-              fill="#B52E46"
+              fill="#557F73"
             />
             {/* Checklist */}
             <Rect
@@ -55,7 +57,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
               height={58}
               rx={8}
               fill="#FFFFFF"
-              stroke="#E6D5D8"
+              stroke="#E2E5E1"
               strokeWidth={2}
             />
             <Circle cx={136} cy={92} r={5} fill="#2E7D32" />
@@ -73,7 +75,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
         {/* Status Pill */}
         <View style={styles.statusPill}>
           <Check size={14} color="#FFFFFF" />
-          <Text style={styles.statusPillText}>DOCUMENTS SUBMITTED</Text>
+          <Text style={styles.statusPillText}>{statusLabel}</Text>
         </View>
 
         {/* Main Card */}
@@ -118,7 +120,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
 
         {/* What Happens Next Card */}
         <View style={styles.nextCard}>
-          <Info size={20} color="#B52E46" />
+          <Info size={20} color="#557F73" />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={styles.nextTitle}>What happens next?</Text>
             <Text style={styles.nextDesc}>
@@ -133,8 +135,9 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
           <TouchableOpacity
             style={styles.reuploadBtn}
             onPress={onOpenVerification}
-            accessibilityRole="button">
-            <FileText size={15} color="#B52E46" />
+            accessibilityRole="button"
+            testID="offline-eligibility-action-btn">
+            <FileText size={15} color="#557F73" />
             <Text style={styles.reuploadBtnText}>
               Update / Re-upload Documents
             </Text>
@@ -166,7 +169,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#C6283D',
+    backgroundColor: Colors.forest,
     paddingHorizontal: 16,
     paddingVertical: 7,
     borderRadius: Radii.pill,
@@ -175,31 +178,31 @@ const styles = StyleSheet.create({
   statusPillText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#FFFFFF',
+    color: Colors.inkInverse,
     letterSpacing: 0.6,
   },
   mainCard: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.surface,
     borderRadius: Radii.xl,
     padding: Spacing.lg,
     alignItems: 'center',
     gap: Spacing.xs,
     borderWidth: 1,
-    borderColor: '#F3E4E7',
+    borderColor: Colors.sagePale,
     ...Shadows.card,
   },
   heading: {
     fontFamily: FontFamilies.serif,
     fontSize: 24,
-    color: '#B52E46',
+    color: Colors.forest,
     textAlign: 'center',
   },
   bodyText: {
     fontFamily: FontFamilies.sans,
     fontSize: 13.5,
     lineHeight: 20,
-    color: '#4E4446',
+    color: Colors.inkSecondary,
     textAlign: 'center',
   },
   trackerRow: {
@@ -222,34 +225,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepDone: { backgroundColor: '#C6283D' },
-  stepActive: { backgroundColor: '#B52E46' },
-  stepPending: { backgroundColor: '#C4BEC0' },
+  stepDone: { backgroundColor: Colors.forest },
+  stepActive: { backgroundColor: Colors.forest },
+  stepPending: { backgroundColor: Colors.border },
   trackerLineActive: {
     flex: 1,
     height: 2,
-    backgroundColor: '#C6283D',
+    backgroundColor: Colors.forest,
     marginTop: 13,
   },
   trackerLine: {
     flex: 1,
     height: 2,
-    backgroundColor: '#E5DCDE',
+    backgroundColor: Colors.border,
     marginTop: 13,
   },
   stepLabel: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 11,
-    color: '#4E4446',
+    color: Colors.inkSecondary,
     textAlign: 'center',
   },
   stepLabelActive: {
-    color: '#B52E46',
+    color: Colors.forest,
   },
   stepLabelMuted: {
     fontFamily: FontFamilies.sans,
     fontSize: 11,
-    color: '#8E8486',
+    color: Colors.inkMuted,
     textAlign: 'center',
   },
   nextCard: {
@@ -257,28 +260,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: Spacing.md,
-    backgroundColor: '#FCE8EC',
+    backgroundColor: Colors.sagePale,
     borderRadius: Radii.lg,
     padding: Spacing.md,
     borderWidth: 1,
-    borderColor: '#F4CBD4',
+    borderColor: Colors.border,
   },
   nextTitle: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#B52E46',
+    color: Colors.forest,
   },
   nextDesc: {
     fontFamily: FontFamilies.sans,
     fontSize: 13,
     lineHeight: 18,
-    color: '#5A4A4D',
+    color: Colors.inkSecondary,
   },
   thankYou: {
     fontFamily: FontFamilies.serif,
     fontStyle: 'italic',
     fontSize: 17,
-    color: '#B52E46',
+    color: Colors.forest,
     marginTop: Spacing.xs,
   },
   reuploadBtn: {
@@ -290,12 +293,12 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: Radii.pill,
     borderWidth: 1,
-    borderColor: '#B52E46',
-    backgroundColor: '#FFFFFF',
+    borderColor: Colors.forest,
+    backgroundColor: Colors.surface,
   },
   reuploadBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#B52E46',
+    color: Colors.forest,
   },
 });

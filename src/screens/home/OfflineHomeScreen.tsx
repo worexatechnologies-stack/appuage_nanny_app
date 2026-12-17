@@ -140,8 +140,17 @@ export const OfflineHomeScreen: React.FC = () => {
       </View>
 
       {profile?.profileSubmitted &&
-      profile.verification.overallState === 'UNDER_REVIEW' ? (
-        <WaitingForApprovalView onOpenVerification={openVerificationCentre} />
+      profile.verification.overallState !== 'APPROVED' &&
+      profile.verification.overallState !== 'REJECTED' &&
+      profile.verification.overallState !== 'ADDITIONAL_INFO_REQUIRED' ? (
+        <WaitingForApprovalView
+          onOpenVerification={openVerificationCentre}
+          statusLabel={
+            profile.verification.overallState === 'UNDER_REVIEW'
+              ? 'UNDER REVIEW'
+              : 'PENDING REVIEW'
+          }
+        />
       ) : profile?.verification.overallState === 'ADDITIONAL_INFO_REQUIRED' ||
         profile?.verification.overallState === 'REJECTED' ? (
         <ScrollView
@@ -269,8 +278,9 @@ export const OfflineHomeScreen: React.FC = () => {
             </View>
             <Text style={styles.title}>You're Offline</Text>
             <Text style={styles.description}>
-              You're currently taking a break. Parents cannot see your profile
-              or send you new booking requests.
+              {canGoOnline
+                ? 'Parents cannot see your profile or send you new booking requests until you go online.'
+                : 'Your profile is currently offline and hidden from parents until setup and verification are complete.'}
             </Text>
           </View>
 
@@ -305,20 +315,21 @@ export const OfflineHomeScreen: React.FC = () => {
                   <Text style={styles.restrictionText}>
                     {restrictionMessage}
                   </Text>
-                  <AtelierButton
-                    label={
-                      !profile?.profileSubmitted
-                        ? 'Complete Profile'
-                        : profile.verification.overallState !== 'APPROVED'
-                          ? 'Open Verification'
+                  {!profile?.profileSubmitted ||
+                  profile.verification.overallState === 'APPROVED' ? (
+                    <AtelierButton
+                      label={
+                        !profile?.profileSubmitted
+                          ? 'Complete Profile'
                           : profile.subscription.status !== 'ACTIVE'
                             ? 'View Membership'
                             : 'Update Availability'
-                    }
-                    variant="secondary"
-                    onPress={restrictionAction}
-                    testID="offline-eligibility-action-btn"
-                  />
+                      }
+                      variant="secondary"
+                      onPress={restrictionAction}
+                      testID="offline-eligibility-action-btn"
+                    />
+                  ) : null}
                 </>
               )}
             </View>
@@ -342,23 +353,25 @@ export const OfflineHomeScreen: React.FC = () => {
           ) : null}
 
           <AtelierButton
-            label="GO ONLINE"
+            label="Go Online"
             onPress={() => toggleOnlineStatus(true)}
             loading={isUpdatingAvailability}
             disabled={isUpdatingAvailability || !canGoOnline}
             testID="offline-go-online-btn"
           />
 
-          <View style={styles.readyMessage}>
-            <CheckCircle2 size={17} color={Colors.champagneGold} />
-            <View style={styles.readyCopy}>
-              <Text style={styles.readyTitle}>Ready to work again?</Text>
-              <Text style={styles.readyDescription}>
-                Go online whenever you're ready. We'll let parents know you're
-                available.
-              </Text>
+          {canGoOnline ? (
+            <View style={styles.readyMessage}>
+              <CheckCircle2 size={17} color={Colors.champagneGold} />
+              <View style={styles.readyCopy}>
+                <Text style={styles.readyTitle}>Ready to work again?</Text>
+                <Text style={styles.readyDescription}>
+                  Go online whenever you're ready. We'll let parents know you're
+                  available.
+                </Text>
+              </View>
             </View>
-          </View>
+          ) : null}
         </GentleEntrance>
       </ScrollView>
       )}

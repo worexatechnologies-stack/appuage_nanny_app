@@ -153,7 +153,7 @@ const RupeeInput: React.FC<{
         editable={editable}
         placeholder={placeholder}
         keyboardType="decimal-pad"
-        placeholderTextColor="#988B7D"
+        placeholderTextColor="#89918E"
       />
     </View>
   </View>
@@ -1204,7 +1204,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
       <View style={styles.cardHeaderWrap}>
         <View style={styles.cardHeader}>
           <View style={[styles.iconBox, isSaved && styles.iconBoxSaved]}>
-            <Icon size={20} color={isSaved ? '#16281E' : '#5E7A63'} />
+            <Icon size={20} color={isSaved ? '#263D37' : '#557F73'} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={styles.cardTitle}>{title}</Text>
@@ -1226,7 +1226,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
               </View>
             ) : isFailed ? (
               <View style={styles.failedPill}>
-                <AlertCircle size={12} color="#C86D51" />
+                <AlertCircle size={12} color="#263D37" />
                 <Text style={styles.failedPillText}>Failed</Text>
               </View>
             ) : null}
@@ -1256,7 +1256,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
               setFailedKey(null);
               setExpanded(key);
             }}>
-            <Pencil size={13} color="#16281E" />
+            <Pencil size={13} color="#263D37" />
             <Text style={styles.editPricingBtnText}>
               {isSaved ? 'Edit Pricing' : 'Configure Pricing'}
             </Text>
@@ -1293,7 +1293,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
             onPress={onClose}
             style={styles.closeBtn}
             accessibilityLabel="Close">
-            <X size={20} color="#16281E" />
+            <X size={20} color="#263D37" />
           </TouchableOpacity>
         </View>
 
@@ -1307,7 +1307,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
             onPress={() => setActiveTab('profile')}>
             <User
               size={14}
-              color={activeTab === 'profile' ? '#FFFDF9' : '#2C4035'}
+              color={activeTab === 'profile' ? '#FFFBFB' : '#26312F'}
             />
             <Text
               style={[
@@ -1325,7 +1325,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
             onPress={() => setActiveTab('pricing')}>
             <IndianRupee
               size={14}
-              color={activeTab === 'pricing' ? '#FFFDF9' : '#2C4035'}
+              color={activeTab === 'pricing' ? '#FFFBFB' : '#26312F'}
             />
             <Text
               style={[
@@ -1339,7 +1339,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
 
         {syncing ? (
           <View style={styles.syncRow}>
-            <ActivityIndicator size="small" color="#5E7A63" />
+            <ActivityIndicator size="small" color="#557F73" />
             <Text style={styles.syncText}>
               Refreshing latest profile data...
             </Text>
@@ -1357,7 +1357,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
               <View
                 style={styles.activatingBanner}
                 testID="edit-profile-activating-banner">
-                <ActivityIndicator size="small" color="#16281E" />
+                <ActivityIndicator size="small" color="#263D37" />
                 <View style={styles.reloginTextWrap}>
                   <Text style={styles.reloginTitle}>
                     Activating approved account…
@@ -1427,7 +1427,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 1. PERSONAL DETAILS */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <User size={16} color="#16281E" />
+                    <User size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>Personal Details</Text>
                   </View>
 
@@ -1442,7 +1442,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setFirstName(t);
                         }}
                         placeholder="First name"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                     <View style={styles.half}>
@@ -1455,7 +1455,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setLastName(t);
                         }}
                         placeholder="Last name"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                   </View>
@@ -1472,7 +1472,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                       keyboardType="email-address"
                       autoCapitalize="none"
                       placeholder="name@example.com"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
 
@@ -1494,11 +1494,11 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         style={styles.dobTrigger}
                         onPress={() => setDobPickerOpen(true)}
                         accessibilityRole="button">
-                        <Calendar size={15} color="#2C4035" />
+                        <Calendar size={15} color="#26312F" />
                         <Text
                           style={[
                             styles.dobTriggerText,
-                            !dobDisplay && { color: '#988B7D' },
+                            !dobDisplay && { color: '#89918E' },
                           ]}>
                           {dobDisplay || 'Select DD/MM/YYYY'}
                         </Text>
@@ -1536,7 +1536,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         setPreferredLanguage(t);
                       }}
                       placeholder="e.g., Kannada, Hindi, English"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
                 </View>
@@ -1544,7 +1544,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 2. ADDRESS */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <MapPin size={16} color="#16281E" />
+                    <MapPin size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>Address Details</Text>
                   </View>
 
@@ -1559,7 +1559,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                       }}
                       multiline
                       placeholder="House / Flat, Street, Landmark"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
 
@@ -1574,7 +1574,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setLocality(t);
                         }}
                         placeholder="e.g., Indiranagar"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                     <View style={styles.half}>
@@ -1589,7 +1589,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         keyboardType="number-pad"
                         maxLength={6}
                         placeholder="560038"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                   </View>
@@ -1616,7 +1616,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         setStateName(t);
                       }}
                       placeholder="Karnataka"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
                 </View>
@@ -1624,7 +1624,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 3. EMERGENCY CONTACT */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <PhoneCall size={16} color="#16281E" />
+                    <PhoneCall size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>Emergency Contact</Text>
                   </View>
                   <View style={styles.inputGroup}>
@@ -1637,7 +1637,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         setEcName(t);
                       }}
                       placeholder="Full name of emergency contact"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
                   <View style={styles.row}>
@@ -1652,7 +1652,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         }}
                         keyboardType="phone-pad"
                         placeholder="+91 98..."
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                     <View style={styles.half}>
@@ -1665,7 +1665,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setEcRelation(t);
                         }}
                         placeholder="Mother / Spouse / Sister"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                   </View>
@@ -1674,7 +1674,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 4. PROFESSIONAL DETAILS */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <Briefcase size={16} color="#16281E" />
+                    <Briefcase size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>Professional Details</Text>
                   </View>
 
@@ -1690,7 +1690,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         }}
                         keyboardType="number-pad"
                         placeholder="e.g., 4"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                     <View style={styles.half}>
@@ -1704,7 +1704,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         }}
                         keyboardType="number-pad"
                         placeholder="e.g., 8"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                   </View>
@@ -1720,7 +1720,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                       }}
                       multiline
                       placeholder="Prior families, hospitals, or childcare centers"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
 
@@ -1779,7 +1779,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         setQualificationsText(t);
                       }}
                       placeholder="First Aid, Infant Care Diploma"
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
 
@@ -1839,7 +1839,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                       multiline
                       maxLength={400}
                       placeholder="Describe your caregiving strengths and warmth..."
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
                 </View>
@@ -1847,7 +1847,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 5. AVAILABILITY */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <CalendarClock size={16} color="#16281E" />
+                    <CalendarClock size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>Availability</Text>
                   </View>
                   <View style={styles.switchRow}>
@@ -1860,7 +1860,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         markDirty();
                         setAvailableForBooking(v);
                       }}
-                      trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                      trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                       thumbColor="#FFFFFF"
                     />
                   </View>
@@ -1884,7 +1884,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setAvailStart(t);
                         }}
                         placeholder="08:00"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                     <View style={styles.half}>
@@ -1897,7 +1897,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                           setAvailEnd(t);
                         }}
                         placeholder="19:00"
-                        placeholderTextColor="#988B7D"
+                        placeholderTextColor="#89918E"
                       />
                     </View>
                   </View>
@@ -1906,7 +1906,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 {/* 6. CHANGE REQUEST SUMMARY & REASON */}
                 <View style={styles.sectionCard}>
                   <View style={styles.sectionHeadRow}>
-                    <Info size={16} color="#16281E" />
+                    <Info size={16} color="#263D37" />
                     <Text style={styles.sectionTitle}>
                       Review & Change Reason
                     </Text>
@@ -1948,7 +1948,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                       multiline
                       maxLength={400}
                       placeholder="Explain why you are updating these details (reviewed by Super Admin)..."
-                      placeholderTextColor="#988B7D"
+                      placeholderTextColor="#89918E"
                     />
                   </View>
 
@@ -1973,7 +1973,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
               <>
                 {!isVerifiedStatus ? (
                   <View style={styles.infoBanner}>
-                    <Info size={16} color="#16281E" />
+                    <Info size={16} color="#263D37" />
                     <Text style={styles.infoBannerText}>
                       Salary editing unlocks once Super Admin approves your
                       profile.
@@ -2006,7 +2006,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                     <TouchableOpacity
                       style={styles.historyBtn}
                       onPress={() => setHistoryOpen(prev => !prev)}>
-                      <History size={14} color="#16281E" />
+                      <History size={14} color="#263D37" />
                       <Text style={styles.historyBtnText}>
                         {historyOpen ? 'Hide History' : 'View Pricing History'}
                       </Text>
@@ -2102,7 +2102,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={ptNegotiable}
                           onValueChange={setPtNegotiable}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2246,7 +2246,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={ftNegotiable}
                           onValueChange={setFtNegotiable}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2368,7 +2368,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={ntNegotiable}
                           onValueChange={setNtNegotiable}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2471,7 +2471,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={liAccommodation}
                           onValueChange={setLiAccommodation}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2480,7 +2480,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={liMeals}
                           onValueChange={setLiMeals}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2489,7 +2489,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                         <Switch
                           value={liNegotiable}
                           onValueChange={setLiNegotiable}
-                          trackColor={{ false: '#D8CFC1', true: '#5E7A63' }}
+                          trackColor={{ false: '#E2E5E1', true: '#557F73' }}
                           thumbColor="#FFFFFF"
                         />
                       </View>
@@ -2521,7 +2521,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
                 </View>
 
                 <View style={styles.infoBanner}>
-                  <Info size={16} color="#16281E" />
+                  <Info size={16} color="#263D37" />
                   <Text style={styles.infoBannerText}>
                     Each saved arrangement applies to future enquiries. Existing
                     confirmed bookings keep their original agreed price.
@@ -2559,7 +2559,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
               accessibilityRole="alert"
               testID="edit-profile-error-popup">
               <View style={styles.popupIconWrap}>
-                <AlertCircle size={24} color="#C86D51" />
+                <AlertCircle size={24} color="#263D37" />
               </View>
               <Text style={styles.popupTitle}>
                 {activeTab === 'pricing'
@@ -2588,7 +2588,7 @@ export const EditNannyProfileModal: React.FC<EditNannyProfileModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#FFFDF9' },
+  root: { flex: 1, backgroundColor: '#FFFBFB' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2596,25 +2596,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: '#EAE2D6',
-    backgroundColor: '#FFFDF9',
+    borderBottomColor: '#E2E5E1',
+    backgroundColor: '#FFFBFB',
   },
   headerTitle: {
     fontFamily: FontFamilies.serif,
     fontSize: 22,
-    color: '#16281E',
+    color: '#263D37',
   },
   headerSub: {
     fontFamily: FontFamilies.sans,
     fontSize: 12,
-    color: '#5E7A63',
+    color: '#557F73',
     marginTop: 2,
   },
   closeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2623,9 +2623,9 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: Spacing.lg,
     paddingVertical: 10,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     borderBottomWidth: 1,
-    borderBottomColor: '#EAE2D6',
+    borderBottomColor: '#E2E5E1',
   },
   tabPill: {
     flex: 1,
@@ -2635,21 +2635,21 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 9,
     borderRadius: Radii.pill,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     borderWidth: 1,
-    borderColor: '#E5DCCD',
+    borderColor: '#E2E5E1',
   },
   tabPillActive: {
-    backgroundColor: '#16281E',
-    borderColor: '#16281E',
+    backgroundColor: '#263D37',
+    borderColor: '#263D37',
   },
   tabPillText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#2C4035',
+    color: '#26312F',
   },
   tabPillTextActive: {
-    color: '#FFFDF9',
+    color: '#FFFBFB',
   },
   syncRow: {
     flexDirection: 'row',
@@ -2657,12 +2657,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingVertical: 6,
-    backgroundColor: '#EAF2EC',
+    backgroundColor: '#E7EFEB',
   },
   syncText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#2C4035',
+    color: '#26312F',
   },
   content: {
     padding: Spacing.lg,
@@ -2675,7 +2675,7 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#EAE2D6',
+    borderColor: '#E2E5E1',
   },
   sectionHeadRow: {
     flexDirection: 'row',
@@ -2683,72 +2683,72 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingBottom: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3EDE2',
+    borderBottomColor: '#F8F6EF',
   },
   sectionTitle: {
     fontFamily: FontFamilies.serif,
     fontSize: 17,
-    color: '#16281E',
+    color: '#263D37',
   },
   dobTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     borderWidth: 1,
-    borderColor: '#E2D8C8',
+    borderColor: '#E2E5E1',
     borderRadius: Radii.md,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     paddingHorizontal: 12,
     paddingVertical: 11,
   },
   dobTriggerText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#16281E',
+    color: '#263D37',
   },
   readOnlyText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#5E7A63',
+    color: '#557F73',
   },
   selectChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: Radii.pill,
     borderWidth: 1,
-    borderColor: '#E2D8C8',
-    backgroundColor: '#FAF4EB',
+    borderColor: '#E2E5E1',
+    backgroundColor: '#F0F4F0',
   },
   selectChipActive: {
-    backgroundColor: '#16281E',
-    borderColor: '#16281E',
+    backgroundColor: '#263D37',
+    borderColor: '#263D37',
   },
   selectChipText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12.5,
-    color: '#2C4035',
+    color: '#26312F',
   },
   selectChipTextActive: {
-    color: '#FFFDF9',
+    color: '#FFFBFB',
   },
   diffBox: {
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     borderRadius: Radii.md,
     padding: 12,
     gap: 8,
     borderWidth: 1,
-    borderColor: '#E5DCCD',
+    borderColor: '#E2E5E1',
   },
   diffRow: {
     gap: 2,
     borderBottomWidth: 1,
-    borderBottomColor: '#EDE5D7',
+    borderBottomColor: '#E2E5E1',
     paddingBottom: 6,
   },
   diffLabel: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#16281E',
+    color: '#263D37',
   },
   diffPrev: {
     fontFamily: FontFamilies.sans,
@@ -2758,12 +2758,12 @@ const styles = StyleSheet.create({
   diffNext: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#2C4035',
+    color: '#26312F',
   },
   helperText: {
     fontFamily: FontFamilies.sans,
     fontSize: 12.5,
-    color: '#5E7A63',
+    color: '#557F73',
   },
   errorBanner: {
     flexDirection: 'row',
@@ -2771,21 +2771,21 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 12,
     borderRadius: Radii.md,
-    backgroundColor: '#FDF1EC',
+    backgroundColor: '#FAF3E6',
     borderWidth: 1,
-    borderColor: '#E8B8A7',
+    borderColor: '#78998C',
   },
   errorBannerText: {
     flex: 1,
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#C86D51',
+    color: '#263D37',
   },
   arrCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: Radii.lg,
     borderWidth: 1,
-    borderColor: '#EAE2D6',
+    borderColor: '#E2E5E1',
     overflow: 'hidden',
   },
   cardHeaderWrap: {
@@ -2803,7 +2803,7 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
     borderWidth: 1,
-    borderColor: '#EAE2D6',
+    borderColor: '#E2E5E1',
   },
   dashboardTop: {
     flexDirection: 'row',
@@ -2814,7 +2814,7 @@ const styles = StyleSheet.create({
   dashboardCount: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#16281E',
+    color: '#263D37',
   },
   historyBtn: {
     flexDirection: 'row',
@@ -2823,49 +2823,49 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: Radii.pill,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
   },
   historyBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 11,
-    color: '#16281E',
+    color: '#263D37',
   },
   progressTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#5E7A63',
+    backgroundColor: '#557F73',
   },
   historyList: {
     gap: 4,
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: '#F3EDE2',
+    borderTopColor: '#F8F6EF',
   },
   savedHeadline: {
     fontFamily: FontFamilies.serif,
     fontSize: 18,
-    color: '#16281E',
+    color: '#263D37',
   },
   savingText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#5E7A63',
+    color: '#557F73',
   },
   failedText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#C86D51',
+    color: '#263D37',
   },
   failedPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FDF1EC',
+    backgroundColor: '#FAF3E6',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radii.pill,
@@ -2873,25 +2873,25 @@ const styles = StyleSheet.create({
   failedPillText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 11,
-    color: '#C86D51',
+    color: '#263D37',
   },
   summaryBox: {
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     borderRadius: Radii.md,
     padding: 10,
     gap: 3,
     borderWidth: 1,
-    borderColor: '#EAE2D6',
+    borderColor: '#E2E5E1',
   },
   summaryLine: {
     fontFamily: FontFamilies.sans,
     fontSize: 12.5,
-    color: '#16281E',
+    color: '#263D37',
   },
   summaryMeta: {
     fontFamily: FontFamilies.sans,
     fontSize: 11,
-    color: '#5E7A63',
+    color: '#557F73',
     marginTop: 2,
   },
   editPricingBtn: {
@@ -2902,13 +2902,13 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: Radii.pill,
     borderWidth: 1,
-    borderColor: '#16281E',
-    backgroundColor: '#FFFDF9',
+    borderColor: '#263D37',
+    backgroundColor: '#FFFBFB',
   },
   editPricingBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#16281E',
+    color: '#263D37',
   },
   formActionsRow: {
     flexDirection: 'row',
@@ -2921,32 +2921,32 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: Radii.pill,
     borderWidth: 1,
-    borderColor: '#D8CFC1',
+    borderColor: '#E2E5E1',
     backgroundColor: '#FFFFFF',
   },
   cancelFormBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#2C4035',
+    color: '#26312F',
   },
   iconBox: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconBoxSaved: { backgroundColor: '#EAF2EC' },
+  iconBoxSaved: { backgroundColor: '#E7EFEB' },
   cardTitle: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 15,
-    color: '#16281E',
+    color: '#263D37',
   },
   savedSummary: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#16281E',
+    color: '#263D37',
   },
   notSelectedText: {
     fontFamily: FontFamilies.sans,
@@ -2962,7 +2962,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EAF2EC',
+    backgroundColor: '#E7EFEB',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radii.pill,
@@ -2977,30 +2977,30 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#EAE2D6',
+    borderTopColor: '#E2E5E1',
     gap: 10,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
   },
   inputGroup: { gap: 4 },
   fieldLabel: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 11,
     letterSpacing: 0.5,
-    color: '#5E7A63',
+    color: '#557F73',
   },
   rupeeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2D8C8',
+    borderColor: '#E2E5E1',
     borderRadius: Radii.md,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     paddingHorizontal: 12,
   },
   rupeeSymbol: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 16,
-    color: '#16281E',
+    color: '#263D37',
     marginRight: 8,
   },
   rupeeInput: {
@@ -3008,22 +3008,22 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontFamily: FontFamilies.sansMedium,
     fontSize: 15,
-    color: '#16281E',
+    color: '#263D37',
   },
   plainInput: {
     borderWidth: 1,
-    borderColor: '#E2D8C8',
+    borderColor: '#E2E5E1',
     borderRadius: Radii.md,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FontFamilies.sans,
     fontSize: 14,
-    color: '#16281E',
+    color: '#263D37',
   },
   disabledBox: {
     opacity: 0.72,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
   },
   row: { flexDirection: 'row', gap: 10 },
   half: { flex: 1 },
@@ -3033,19 +3033,19 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: Radii.pill,
     borderWidth: 1,
-    borderColor: '#E2D8C8',
-    backgroundColor: '#FAF4EB',
+    borderColor: '#E2E5E1',
+    backgroundColor: '#F0F4F0',
   },
   dayChipActive: {
-    backgroundColor: '#16281E',
-    borderColor: '#16281E',
+    backgroundColor: '#263D37',
+    borderColor: '#263D37',
   },
   dayChipText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#2C4035',
+    color: '#26312F',
   },
-  dayChipTextActive: { color: '#FFFDF9' },
+  dayChipTextActive: { color: '#FFFBFB' },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3055,7 +3055,7 @@ const styles = StyleSheet.create({
   switchLabel: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13.5,
-    color: '#16281E',
+    color: '#263D37',
   },
   infoBanner: {
     flexDirection: 'row',
@@ -3063,15 +3063,15 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: Radii.md,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     borderWidth: 1,
-    borderColor: '#E5DCCD',
+    borderColor: '#E2E5E1',
   },
   infoBannerText: {
     flex: 1,
     fontFamily: FontFamilies.sans,
     fontSize: 12,
-    color: '#2C4035',
+    color: '#26312F',
     lineHeight: 17,
   },
   successBanner: {
@@ -3080,7 +3080,7 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 12,
     borderRadius: Radii.md,
-    backgroundColor: '#EAF2EC',
+    backgroundColor: '#E7EFEB',
     borderWidth: 1,
     borderColor: '#B8D4BE',
   },
@@ -3088,28 +3088,28 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#16281E',
+    color: '#263D37',
   },
   errorText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13,
-    color: '#C86D51',
+    color: '#263D37',
   },
   reloginBanner: {
-    backgroundColor: '#EAF2EC',
+    backgroundColor: '#E7EFEB',
     borderRadius: Radii.md,
     borderWidth: 1,
-    borderColor: '#16281E',
+    borderColor: '#263D37',
     padding: 12,
     gap: 10,
   },
   activatingBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FAF4EB',
+    backgroundColor: '#F0F4F0',
     borderRadius: Radii.md,
     borderWidth: 1,
-    borderColor: '#E5DCCD',
+    borderColor: '#E2E5E1',
     padding: 12,
     gap: 12,
   },
@@ -3126,17 +3126,17 @@ const styles = StyleSheet.create({
   reloginTitle: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 13.5,
-    color: '#16281E',
+    color: '#263D37',
   },
   reloginBody: {
     fontFamily: FontFamilies.sans,
     fontSize: 12.5,
-    color: '#2C4035',
+    color: '#26312F',
     lineHeight: 17,
   },
   reloginBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: '#16281E',
+    backgroundColor: '#263D37',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: Radii.pill,
@@ -3144,13 +3144,13 @@ const styles = StyleSheet.create({
   reloginBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12.5,
-    color: '#FFFDF9',
+    color: '#FFFBFB',
   },
   reloginSecondaryBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     borderWidth: 1,
-    borderColor: '#16281E',
+    borderColor: '#263D37',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: Radii.pill,
@@ -3158,7 +3158,7 @@ const styles = StyleSheet.create({
   reloginSecondaryBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12.5,
-    color: '#16281E',
+    color: '#263D37',
   },
   popupOverlay: {
     flex: 1,
@@ -3170,19 +3170,19 @@ const styles = StyleSheet.create({
   popupCard: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFBFB',
     borderRadius: Radii.xl,
     padding: Spacing.xl,
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#EADBC8',
+    borderColor: '#E2E5E1',
   },
   popupIconWrap: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#F0F4F0',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -3190,7 +3190,7 @@ const styles = StyleSheet.create({
   popupTitle: {
     fontFamily: FontFamilies.serif,
     fontSize: 18,
-    color: '#16281E',
+    color: '#263D37',
     textAlign: 'center',
   },
   popupBody: {
@@ -3203,7 +3203,7 @@ const styles = StyleSheet.create({
   popupBtn: {
     marginTop: 6,
     width: '100%',
-    backgroundColor: '#16281E',
+    backgroundColor: '#263D37',
     borderRadius: Radii.pill,
     paddingVertical: 11,
     alignItems: 'center',
@@ -3211,6 +3211,6 @@ const styles = StyleSheet.create({
   popupBtnText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#FFFDF9',
+    color: '#FFFBFB',
   },
 });

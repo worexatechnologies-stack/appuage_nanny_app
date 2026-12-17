@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Linking,
@@ -63,6 +62,7 @@ import {
 } from '../../utils/formatting';
 import { CustomerEnquiry } from '../../types/domain';
 import { OfflineHomeScreen } from './OfflineHomeScreen';
+import { buildHomeTimeline } from '../../data/frontendPreviewData';
 
 interface HomeScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
@@ -73,6 +73,12 @@ const formatDurationHMS = (totalSeconds: number) => {
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
   return [hrs, mins, secs].map(v => String(v).padStart(2, '0')).join(':');
+};
+
+const parseBookedHours = (durationLabel?: string): number => {
+  if (!durationLabel) return 2;
+  const match = durationLabel.match(/(\d+(?:\.\d+)?)\s*hrs?/i);
+  return match ? Number(match[1]) : 2;
 };
 
 const OngoingSessionTimer: React.FC<{
@@ -115,7 +121,9 @@ const OngoingSessionTimer: React.FC<{
       ]}>
       <View style={styles.timerRow}>
         <Text style={Typography.caption}>
-          Booked for {bookedHours} {bookedHours === 1 ? 'hr' : 'hrs'}
+          {isOvertime
+            ? `Booked for ${bookedHours} ${bookedHours === 1 ? 'hr' : 'hrs'}`
+            : 'Time remaining'}
         </Text>
         <Text
           style={[
@@ -129,7 +137,7 @@ const OngoingSessionTimer: React.FC<{
       </View>
       {isOvertime ? (
         <Text style={[Typography.captionStrong, { color: Colors.dangerText }]}>
-          Extra overtime amount to be paid: ₹{extraAmount}
+          Estimated overtime pay: ₹{extraAmount}
         </Text>
       ) : null}
     </View>
@@ -168,7 +176,6 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     toggleOnlineStatus,
     acceptBookingRequest,
     openActiveSession,
-    setPendingCheckInOtpBookingId,
     startBookingWork,
     sessionRoom,
     sessionLocationUpdatedAt,
@@ -184,11 +191,14 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     sessionUpgradeError,
     signOut,
     payments,
+    developmentPreviewEnabled,
   } = usePartner();
 
-  const isVerifiedStatus = profile?.applicationStatus
-    ? profile.applicationStatus === 'verified'
-    : profile?.verification?.overallState === 'APPROVED';
+  const isVerifiedStatus =
+    developmentPreviewEnabled ||
+    (profile?.applicationStatus
+      ? profile.applicationStatus === 'verified'
+      : profile?.verification?.overallState === 'APPROVED');
   const isActivatingApprovedAccount = Boolean(
     isVerifiedStatus &&
       session?.isOnboardingToken &&
@@ -212,8 +222,24 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
   const completedBookings = managedBookings.filter(
     b => b.status === 'COMPLETED',
   );
+  const nextBooking = upcomingBookings[0] || ongoingBookings[0] || null;
+  const myDayTimeline = useMemo(
+    () =>
+      profile
+        ? buildHomeTimeline(profile.workingHours, [
+            ...ongoingBookings,
+            ...upcomingBookings,
+            ...completedBookings,
+          ])
+        : [],
+    [profile, ongoingBookings, upcomingBookings, completedBookings],
+  );
   const isBackendOnline = Boolean(profile?.isOnline);
-  const isOnline = Boolean(isBackendOnline && isEligibleForEnquiries);
+  const isOnline = Boolean(
+    developmentPreviewEnabled
+      ? isBackendOnline
+      : isBackendOnline && isEligibleForEnquiries,
+  );
   const isEligibleOffline = isEligibleForEnquiries && !isOnline;
 
   const firstName = profile?.fullName?.trim().split(/\s+/)[0] || 'Partner';
@@ -223,7 +249,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
 
   const getAvailabilityExplanation = (): string => {
     if (isOnline) {
-      return "You're available for work and visible to parents.";
+      return "You're available for work.";
     }
     if (isBackendOnline) {
       return 'Availability is on, but new requests are paused until your account is eligible.';
@@ -406,12 +432,17 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                 <Text style={styles.nameHeading} numberOfLines={1}>
                   {firstName}
                 </Text>
-                {profile?.verification.overallState === 'APPROVED' ? (
+                {profile?.verification.overallState === 'APPROVED' ||
+                developmentPreviewEnabled ? (
                   <StatusBadge
                     compact
                     tone="verified"
                     icon="shield"
-                    label="Verified"
+                    label={
+                      developmentPreviewEnabled
+                        ? 'Development Preview'
+                        : 'Verified'
+                    }
                   />
                 ) : (
                   <StatusBadge
@@ -587,25 +618,24 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                 label={
                   homeState === 'ADDITIONAL_INFO_REQUIRED'
                     ? 'Action Required'
-                    : 'Verification Under Review'
+                    : 'Pending Review'
                 }
               />
               <Text style={styles.navyHeroTitle}>
                 {homeState === 'ADDITIONAL_INFO_REQUIRED'
                   ? profile?.verification.statusHeadline
-                  : 'DOCUMENTS SUBMITTED · PENDING ADMIN APPROVAL'}
+                  : 'Documents submitted for review'}
               </Text>
               <Text style={styles.navyHeroSub}>
                 {homeState === 'ADDITIONAL_INFO_REQUIRED'
                   ? profile?.verification.actionRequiredReason ||
                     'Please review and re-upload the requested verification items.'
-                  : 'Your documents have been submitted successfully. Our admin team is reviewing your profile. You will be notified once verification is complete.'}
+                  : 'Our verification team is reviewing your profile and documents. You will be notified once approved.'}
               </Text>
-              {homeState === 'ADDITIONAL_INFO_REQUIRED' ||
-              verifReady.readyCount < verifReady.total ? (
+              {homeState === 'ADDITIONAL_INFO_REQUIRED' ? (
                 <AtelierButton
-                  label="Open Verification Centre"
-                  onPress={openVerificationCentre}
+                  label="Update Profile & Documents"
+                  onPress={() => onNavigateTab('Profile')}
                   variant="secondary"
                   testID="home-open-verification-btn"
                 />
@@ -634,6 +664,42 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               />
             </View>
           )}
+
+          {/* QUICK ACTIONS */}
+          <View style={styles.quickActionsRow}>
+            <TouchableOpacity
+              style={styles.quickActionPill}
+              onPress={() => onNavigateTab('Requests')}
+              activeOpacity={0.82}
+              accessibilityRole="button">
+              <Bell size={15} color={Colors.forestDeep} />
+              <Text style={styles.quickActionText}>Requests</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.quickActionPill}
+              onPress={openAvailabilityModal}
+              activeOpacity={0.82}
+              accessibilityRole="button">
+              <Clock size={15} color={Colors.forestDeep} />
+              <Text style={styles.quickActionText}>Schedule</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.quickActionPill}
+              onPress={() => onNavigateTab('Payments')}
+              activeOpacity={0.82}
+              accessibilityRole="button">
+              <Wallet size={15} color={Colors.forestDeep} />
+              <Text style={styles.quickActionText}>Wallet</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.quickActionPill}
+              onPress={() => onNavigateTab('Profile')}
+              activeOpacity={0.82}
+              accessibilityRole="button">
+              <UserCheck size={15} color={Colors.forestDeep} />
+              <Text style={styles.quickActionText}>Profile</Text>
+            </TouchableOpacity>
+          </View>
 
           {/* C. TODAY'S OVERVIEW */}
           <View style={styles.sectionBlock}>
@@ -669,6 +735,134 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
             </View>
           </View>
 
+          {nextBooking ? (
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeader}>
+                <Text style={Typography.sectionTitle}>Next booking</Text>
+                <StatusBadge
+                  compact
+                  tone="active"
+                  icon="clock"
+                  label="Confirmed"
+                />
+              </View>
+              <TouchableOpacity
+                style={styles.nextBookingCard}
+                onPress={() => openActiveSession(nextBooking.id)}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                testID={`home-next-booking-${nextBooking.id}`}>
+                <View style={styles.nextBookingTop}>
+                  <View style={styles.nextBookingIcon}>
+                    <Calendar size={18} color={Colors.inkInverse} />
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={Typography.label}>
+                      {nextBooking.dateLabel}
+                    </Text>
+                    <Text style={styles.nextBookingTitle}>
+                      {nextBooking.serviceType}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.metaRow}>
+                  <Clock size={14} color={Colors.slateBlue} />
+                  <Text style={Typography.caption}>
+                    {nextBooking.timeLabel} · {nextBooking.durationLabel}
+                  </Text>
+                </View>
+                <View style={styles.metaRow}>
+                  <MapPin size={14} color={Colors.slateBlue} />
+                  <Text style={Typography.caption}>
+                    {nextBooking.serviceArea}
+                  </Text>
+                </View>
+                <View style={styles.nextBookingFooter}>
+                  <Text style={Typography.bodyStrong}>
+                    {nextBooking.customerFirstName}
+                  </Text>
+                  <Text style={styles.sectionLink}>Prepare & view</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text style={Typography.sectionTitle}>Today's Schedule</Text>
+              <Text style={Typography.caption}>Working hours & bookings</Text>
+            </View>
+            {myDayTimeline.length > 0 ? (
+              <View style={styles.timelineCard}>
+                {myDayTimeline.map((item, index) => {
+                  const timeParts = item.time.split(/\s*[–-]\s*/);
+                  const startTime = timeParts[0] || item.time;
+                  const endTime = timeParts[1] || null;
+                  const isCurrent = item.state === 'current';
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.timelineRow,
+                        isCurrent && styles.timelineRowCurrent,
+                      ]}>
+                      <View style={styles.timelineTimeColumn}>
+                        <Text
+                          style={[
+                            styles.timelineTime,
+                            isCurrent && { color: Colors.forestDeep },
+                          ]}
+                          numberOfLines={1}>
+                          {startTime}
+                        </Text>
+                        {endTime ? (
+                          <Text style={styles.timelineTimeEnd} numberOfLines={1}>
+                            {endTime}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <View style={styles.timelineDotCol}>
+                        <View
+                          style={[
+                            styles.timelineDot,
+                            item.state === 'completed' &&
+                              styles.timelineDotCompleted,
+                            isCurrent && styles.timelineDotCurrent,
+                          ]}>
+                          {item.state === 'completed' ? (
+                            <CheckCircle2 size={14} color={Colors.inkInverse} />
+                          ) : item.icon === 'availability' ? (
+                            <Clock size={14} color={Colors.forestDeep} />
+                          ) : (
+                            <Calendar size={14} color={Colors.forestDeep} />
+                          )}
+                        </View>
+                        {index < myDayTimeline.length - 1 ? (
+                          <View style={styles.timelineConnector} />
+                        ) : null}
+                      </View>
+                      <View style={styles.timelineCopy}>
+                        <Text style={Typography.bodyStrong} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={Typography.caption} numberOfLines={2}>
+                          {item.subtitle}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={styles.emptyRequestCard}>
+                <Text style={Typography.bodyStrong}>No schedule to show</Text>
+                <Text style={Typography.caption}>
+                  Add working hours or accept a booking to build My Day.
+                </Text>
+              </View>
+            )}
+          </View>
+
           {ongoingBookings.length > 0 ? (
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeader}>
@@ -683,26 +877,47 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               {ongoingBookings.slice(0, 1).map(booking => (
                 <TouchableOpacity
                   key={booking.id}
-                  style={styles.bookingSpotlight}
+                  style={styles.activeSessionCard}
                   onPress={() => openActiveSession(booking.id)}
-                  activeOpacity={0.86}
+                  activeOpacity={0.9}
                   testID={`home-active-session-${booking.id}`}>
-                  <View style={styles.bookingTop}>
-                    <Text style={Typography.label}>
-                      {booking.bookingReference} · {booking.customerFirstName}
+                  <View style={styles.activeSessionTop}>
+                    <View style={styles.bookingRefPill}>
+                      <Text style={styles.bookingRefText}>
+                        {booking.bookingReference}
+                      </Text>
+                    </View>
+                    <Text style={Typography.captionStrong} numberOfLines={1}>
+                      Client: {booking.customerFirstName}
                     </Text>
                   </View>
-                  <Text style={Typography.cardTitle}>{booking.serviceType}</Text>
-                  <View style={styles.metaRow}>
-                    <Clock size={14} color={Colors.slateBlue} />
-                    <Text style={Typography.caption}>
-                      {booking.dateLabel} · {booking.timeLabel}
+
+                  <View style={{ gap: 4 }}>
+                    <Text style={styles.activeSessionTitle}>
+                      {booking.serviceType}
                     </Text>
+                    <View style={styles.metaRow}>
+                      <Clock size={14} color={Colors.forest} />
+                      <Text style={Typography.caption}>
+                        {booking.dateLabel} · {booking.timeLabel}
+                      </Text>
+                    </View>
+                    <View style={styles.metaRow}>
+                      <MapPin size={14} color={Colors.forest} />
+                      <Text style={Typography.caption} numberOfLines={1}>
+                        {booking.serviceArea}
+                      </Text>
+                    </View>
                   </View>
+
                   <OngoingSessionTimer
                     checkedInAt={booking.attendance?.checkedInAtIso}
-                    durationHours={2}
-                    partnerPayout={500}
+                    durationHours={parseBookedHours(booking.durationLabel)}
+                    partnerPayout={
+                      (booking.finalEarningsPaise ??
+                        booking.proposedEarningsPaise ??
+                        0) / 100
+                    }
                   />
                   <LiveLocationCard
                     compact
@@ -846,7 +1061,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
 
                       <View style={styles.requestActions}>
                         <AtelierButton
-                          label="ACCEPT REQUEST"
+                          label="Accept Request"
                           onPress={async () => {
                             await acceptBookingRequest(req.id);
                             setTravelBookingId(req.id);
@@ -861,8 +1076,8 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                           testID={`home-accept-${req.id}`}
                         />
                         <AtelierButton
-                          label="REJECT"
-                          variant="ghost"
+                          label="Decline"
+                          variant="secondary"
                           onPress={() => rejectBookingRequest(req.id)}
                           disabled={busy}
                           style={styles.rejectRequestBtn}
@@ -936,22 +1151,22 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </View>
 
-          {/* F. ONGOING BOOKINGS */}
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeader}>
-              <Text style={Typography.sectionTitle}>Ongoing Work</Text>
-              <TouchableOpacity
-                style={styles.sectionActionBtn}
-                onPress={() => onNavigateTab('MyBookings')}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                testID="home-ongoing-bookings-link">
-                <Text style={styles.sectionActionBtnText}>Open My Bookings</Text>
-                <ChevronRight size={14} color={Colors.midnightNavy} strokeWidth={2.2} />
-              </TouchableOpacity>
-            </View>
-            {ongoingBookings.length > 0 ? (
-              ongoingBookings.slice(0, 2).map(booking => (
+          {/* F. ONGOING BOOKINGS (shown when active) */}
+          {ongoingBookings.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeader}>
+                <Text style={Typography.sectionTitle}>Ongoing Work</Text>
+                <TouchableOpacity
+                  style={styles.sectionActionBtn}
+                  onPress={() => onNavigateTab('MyBookings')}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  testID="home-ongoing-bookings-link">
+                  <Text style={styles.sectionActionBtnText}>Open Bookings</Text>
+                  <ChevronRight size={14} color={Colors.midnightNavy} strokeWidth={2.2} />
+                </TouchableOpacity>
+              </View>
+              {ongoingBookings.slice(0, 2).map(booking => (
                 <TouchableOpacity
                   key={booking.id}
                   style={styles.bookingSpotlight}
@@ -978,41 +1193,38 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                   </View>
                   <OngoingSessionTimer
                     checkedInAt={booking.attendance?.checkedInAtIso}
-                    durationHours={2}
-                    partnerPayout={500}
+                    durationHours={parseBookedHours(booking.durationLabel)}
+                    partnerPayout={
+                      (booking.finalEarningsPaise ??
+                        booking.proposedEarningsPaise ??
+                        0) / 100
+                    }
                   />
                   <AtelierButton
-                    label="Manage ongoing work"
+                    label="Manage Ongoing Work"
                     variant="secondary"
                     onPress={() => onNavigateTab('MyBookings')}
                   />
                 </TouchableOpacity>
-              ))
-            ) : (
-              <View style={styles.emptyRequestCard}>
-                <Text style={Typography.bodyStrong}>No ongoing work right now</Text>
-                <Text style={Typography.caption}>
-                  Your confirmed bookings and work actions remain available in My Bookings.
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* G. COMPLETED BOOKINGS */}
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeader}>
-              <Text style={Typography.sectionTitle}>Completed Bookings</Text>
-              <TouchableOpacity
-                style={styles.sectionActionBtn}
-                onPress={() => onNavigateTab('MyBookings')}
-                activeOpacity={0.75}
-                accessibilityRole="button">
-                <Text style={styles.sectionActionBtnText}>View all</Text>
-                <ChevronRight size={14} color={Colors.midnightNavy} strokeWidth={2.2} />
-              </TouchableOpacity>
+              ))}
             </View>
-            {completedBookings.length > 0 ? (
-              completedBookings.slice(0, 2).map(booking => (
+          ) : null}
+
+          {/* G. COMPLETED BOOKINGS (shown when completed exist) */}
+          {completedBookings.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeader}>
+                <Text style={Typography.sectionTitle}>Completed Bookings</Text>
+                <TouchableOpacity
+                  style={styles.sectionActionBtn}
+                  onPress={() => onNavigateTab('MyBookings')}
+                  activeOpacity={0.75}
+                  accessibilityRole="button">
+                  <Text style={styles.sectionActionBtnText}>View all</Text>
+                  <ChevronRight size={14} color={Colors.midnightNavy} strokeWidth={2.2} />
+                </TouchableOpacity>
+              </View>
+              {completedBookings.slice(0, 2).map(booking => (
                 <TouchableOpacity
                   key={booking.id}
                   style={styles.bookingSpotlight}
@@ -1035,15 +1247,9 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                     {booking.dateLabel} · {booking.timeLabel}
                   </Text>
                 </TouchableOpacity>
-              ))
-            ) : (
-              <View style={styles.emptyRequestCard}>
-                <Text style={Typography.body}>
-                  Completed bookings will appear here.
-                </Text>
-              </View>
-            )}
-          </View>
+              ))}
+            </View>
+          ) : null}
 
           {/* G. SCHEDULE AND SERVICE AREAS */}
           <TouchableOpacity
@@ -1079,7 +1285,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                 activeOpacity={0.75}
                 accessibilityRole="button"
                 testID="home-payments-link">
-                <Text style={styles.sectionActionBtnText}>Open My Money</Text>
+                <Text style={styles.sectionActionBtnText}>Open Wallet</Text>
                 <ChevronRight size={14} color={Colors.midnightNavy} strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
@@ -1087,7 +1293,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
             <View style={styles.moneyPreviewCard}>
               <View style={styles.moneyTopRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.moneyKicker}>AVAILABLE TO WITHDRAW</Text>
+                  <Text style={styles.moneyKicker}>AVAILABLE BALANCE</Text>
                   <Text style={styles.moneyHero}>
                     {formatPaiseToINR(
                       payments?.wallet.availableBalancePaise ?? 0,
@@ -1100,13 +1306,13 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                   accessibilityRole="button"
                   testID="home-withdraw-btn">
                   <Wallet size={15} color={Colors.midnightNavy} />
-                  <Text style={styles.withdrawMiniText}>Withdraw Money</Text>
+                  <Text style={styles.withdrawMiniText}>Withdraw</Text>
                 </TouchableOpacity>
               </View>
               <View style={styles.moneyDivider} />
               <View style={styles.moneySubRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.moneySubLabel}>Waiting for payment</Text>
+                  <Text style={styles.moneySubLabel}>Pending earnings</Text>
                   <Text style={styles.moneySubVal}>
                     {formatPaiseToINR(
                       payments?.wallet.pendingEarningsPaise ?? 0,
@@ -1114,7 +1320,7 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
                   </Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.moneySubLabel}>Total money received</Text>
+                  <Text style={styles.moneySubLabel}>Total earned</Text>
                   <Text style={styles.moneySubVal}>
                     {formatPaiseToINR(payments?.wallet.totalEarningsPaise ?? 0)}
                   </Text>
@@ -1171,41 +1377,41 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
           </View>
 
           {/* H. IMPORTANT UPDATES */}
-          {notifications.length > 0 ? (
-            <View style={styles.sectionBlock} testID="home-recent-notifications">
-              <View style={styles.sectionHeader}>
-                <Text style={Typography.sectionTitle}>Recent Notifications</Text>
-                <TouchableOpacity
-                  onPress={openNotificationsCentre}
-                  accessibilityRole="button">
-                  <Text style={styles.sectionLink}>View all</Text>
-                </TouchableOpacity>
+          {renderImportantUpdates() ||
+            (notifications.length > 0 ? (
+              <View style={styles.sectionBlock} testID="home-recent-notifications">
+                <View style={styles.sectionHeader}>
+                  <Text style={Typography.sectionTitle}>Recent Notifications</Text>
+                  <TouchableOpacity
+                    onPress={openNotificationsCentre}
+                    accessibilityRole="button">
+                    <Text style={styles.sectionLink}>View all</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.updatesCard}>
+                  {notifications.slice(0, 2).map((notification, index, list) => (
+                    <React.Fragment key={notification.id}>
+                      <TouchableOpacity
+                        style={styles.updateRow}
+                        onPress={openNotificationsCentre}
+                        accessibilityRole="button">
+                        <Bell size={16} color={Colors.slateBlue} />
+                        <View style={styles.notificationText}>
+                          <Text style={Typography.bodyStrong} numberOfLines={1}>
+                            {notification.title}
+                          </Text>
+                          <Text style={Typography.caption} numberOfLines={2}>
+                            {notification.body}
+                          </Text>
+                        </View>
+                        <ChevronRight size={16} color={Colors.inkSubtle} />
+                      </TouchableOpacity>
+                      {index < list.length - 1 ? <HairlineDivider /> : null}
+                    </React.Fragment>
+                  ))}
+                </View>
               </View>
-              <View style={styles.updatesCard}>
-                {notifications.slice(0, 2).map((notification, index, list) => (
-                  <React.Fragment key={notification.id}>
-                    <TouchableOpacity
-                      style={styles.updateRow}
-                      onPress={openNotificationsCentre}
-                      accessibilityRole="button">
-                      <Bell size={16} color={Colors.slateBlue} />
-                      <View style={styles.notificationText}>
-                        <Text style={Typography.bodyStrong} numberOfLines={1}>
-                          {notification.title}
-                        </Text>
-                        <Text style={Typography.caption} numberOfLines={2}>
-                          {notification.body}
-                        </Text>
-                      </View>
-                      <ChevronRight size={16} color={Colors.inkSubtle} />
-                    </TouchableOpacity>
-                    {index < list.length - 1 ? <HairlineDivider /> : null}
-                  </React.Fragment>
-                ))}
-              </View>
-            </View>
-          ) : null}
-          {renderImportantUpdates()}
+            ) : null)}
             </>
           )}
         </GentleEntrance>
@@ -1632,12 +1838,153 @@ const styles = StyleSheet.create({
     ...Typography.captionStrong,
     color: Colors.midnightNavy,
   },
-  timerBox: {
-    borderRadius: Radii.md,
-    paddingHorizontal: Spacing.sm,
-    paddingVertical: Spacing.xs,
+  nextBookingCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
     borderWidth: 1,
-    gap: 4,
+    borderColor: Colors.border,
+    padding: Spacing.lg,
+    gap: Spacing.sm,
+    ...Shadows.card,
+  },
+  nextBookingTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  nextBookingIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.forestDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextBookingTitle: {
+    ...Typography.cardTitle,
+    color: Colors.forestDeep,
+  },
+  nextBookingFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+    paddingTop: Spacing.sm,
+  },
+  timelineCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    gap: 2,
+  },
+  timelineRow: {
+    minHeight: 62,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: Radii.md,
+  },
+  timelineRowCurrent: {
+    backgroundColor: Colors.sageTint,
+  },
+  timelineTimeColumn: {
+    width: 68,
+    paddingTop: 2,
+    gap: 1,
+  },
+  timelineTime: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.inkSecondary,
+  },
+  timelineTimeEnd: {
+    fontFamily: FontFamilies.sans,
+    fontSize: 11,
+    color: Colors.inkMuted,
+  },
+  timelineDotCol: {
+    width: 40,
+    alignItems: 'center',
+    alignSelf: 'stretch',
+  },
+  timelineConnector: {
+    flex: 1,
+    width: 1.5,
+    marginTop: 4,
+    marginBottom: -10,
+    backgroundColor: Colors.border,
+  },
+  timelineDot: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: Colors.ivoryWarm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timelineDotCompleted: {
+    backgroundColor: Colors.forest,
+    borderColor: Colors.forest,
+  },
+  timelineDotCurrent: {
+    backgroundColor: Colors.softAqua,
+    borderColor: Colors.forestDeep,
+  },
+  timelineCopy: {
+    flex: 1,
+    gap: 2,
+    paddingTop: 1,
+  },
+  activeSessionCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderTopWidth: 4,
+    borderTopColor: Colors.forest,
+    padding: Spacing.base,
+    gap: Spacing.md,
+    ...Shadows.card,
+  },
+  activeSessionTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  bookingRefPill: {
+    backgroundColor: Colors.softAqua,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+  },
+  bookingRefText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    color: Colors.forestDeep,
+  },
+  activeSessionTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 20,
+    lineHeight: 26,
+    color: Colors.inkPrimary,
+  },
+  timerBox: {
+    borderRadius: Radii.lg,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm + 2,
+    borderWidth: 1,
+    gap: 6,
   },
   timerBoxNormal: {
     backgroundColor: Colors.softAqua,
@@ -1735,7 +2082,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.coolSilver,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    ...Shadows.card,
   },
   sectionActionBtnText: {
     ...Typography.captionStrong,
@@ -1749,17 +2095,19 @@ const styles = StyleSheet.create({
     borderRadius: Radii.xl,
     borderWidth: 1,
     borderColor: Colors.coolSilver,
-    paddingVertical: Spacing.md,
+    paddingVertical: Spacing.base,
   },
   overviewCell: {
     flex: 1,
     alignItems: 'center',
     paddingHorizontal: 4,
-    gap: 2,
+    minHeight: 58,
+    justifyContent: 'center',
+    gap: 4,
   },
   overviewNum: {
     fontFamily: FontFamilies.serif,
-    fontSize: 22,
+    fontSize: 26,
     color: Colors.midnightNavy,
   },
   overviewLabel: {
@@ -1774,11 +2122,12 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.borderSubtle,
   },
   emptyRequestCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: Radii.xl,
+    backgroundColor: Colors.surfaceWarm,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderSubtle,
     padding: Spacing.base,
     gap: 6,
-    ...Shadows.soft,
   },
   requestCard: {
     backgroundColor: Colors.surface,
@@ -1983,19 +2332,44 @@ const styles = StyleSheet.create({
   },
   acceptRequestBtn: {
     flex: 1,
-    backgroundColor: '#17243A',
+    backgroundColor: Colors.midnightNavy,
   },
   acceptRequestText: {
-    color: '#FFFFFF',
+    color: Colors.inkInverse,
     fontWeight: '600',
   },
   rejectRequestBtn: {
-    backgroundColor: Colors.forestDeep,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     paddingHorizontal: Spacing.md,
   },
   rejectRequestText: {
-    color: '#FFFFFF',
+    color: Colors.inkSecondary,
     fontWeight: '600',
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+  },
+  quickActionPill: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 6,
+  },
+  quickActionText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.forestDeep,
   },
 });
 

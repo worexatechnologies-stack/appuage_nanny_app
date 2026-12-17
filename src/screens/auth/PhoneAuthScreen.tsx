@@ -5,6 +5,7 @@ import {
   Platform,
   ScrollView,
   StatusBar,
+  Switch,
   Text,
   TouchableOpacity,
   View,
@@ -33,7 +34,14 @@ import { OtpVerificationScreen } from './OtpVerificationScreen';
 import { OtpChallengeState, authStyles } from './authStyles';
 
 export const PhoneAuthScreen: React.FC = () => {
-  const { authMode, setAuthMode, enterDemoSandbox } = usePartner();
+  const {
+    authMode,
+    setAuthMode,
+    enterDemoSandbox,
+    developmentPreviewAvailable,
+    developmentPreviewEnabled,
+    setDevelopmentPreviewEnabled,
+  } = usePartner();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isCompact = width < 360 || height < 700;
@@ -104,6 +112,23 @@ export const PhoneAuthScreen: React.FC = () => {
             Device Demo Mode · Sample Data
           </Text>
         </View>
+        {developmentPreviewAvailable ? (
+          <View style={authStyles.previewControlRow}>
+            <View style={authStyles.previewControlCopy}>
+              <Text style={Typography.bodyStrong}>Development Home Preview</Text>
+              <Text style={Typography.caption}>
+                Opens approved-preview UI only in this development build
+              </Text>
+            </View>
+            <Switch
+              value={developmentPreviewEnabled}
+              onValueChange={setDevelopmentPreviewEnabled}
+              trackColor={{ false: Colors.border, true: Colors.sage }}
+              thumbColor={Colors.ivory}
+              accessibilityLabel="Development Home Preview"
+            />
+          </View>
+        ) : null}
         <View style={authStyles.demoPillRow}>
           <TouchableOpacity
             style={authStyles.demoPill}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BackHandler,
+  Keyboard,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Calendar, X } from 'lucide-react-native';
-import { FontFamilies, MIN_TOUCH_TARGET, Radii, Shadows, Spacing } from '../../theme';
+import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
+import { Colors, FontFamilies, MIN_TOUCH_TARGET, Radii, Shadows, Spacing } from '../../theme';
 import { calculateAgeFromDob, parseDobToIso } from '../../utils/formatting';
 
 const MONTHS = [
@@ -23,6 +24,7 @@ interface DobPickerSheetProps {
   initialDob?: string | null;
   onClose: () => void;
   onConfirm: (formattedDDMMYYYY: string) => void;
+  onClear?: () => void;
 }
 
 function getDaysInMonth(year: number, monthIndex0: number): number {
@@ -34,6 +36,7 @@ export const DobPickerSheet: React.FC<DobPickerSheetProps> = ({
   initialDob,
   onClose,
   onConfirm,
+  onClear,
 }) => {
   const insets = useSafeAreaInsets();
   const today = useMemo(() => new Date(), []);
@@ -57,6 +60,7 @@ export const DobPickerSheet: React.FC<DobPickerSheetProps> = ({
     if (!visible) {
       return;
     }
+    Keyboard.dismiss();
     const iso = parseDobToIso(initialDob);
     if (iso) {
       const [yStr, mStr, dStr] = iso.split('-');
@@ -113,7 +117,7 @@ export const DobPickerSheet: React.FC<DobPickerSheetProps> = ({
         <View style={styles.handle} />
         <View style={styles.headerRow}>
           <View style={styles.iconCircle}>
-            <Calendar size={18} color="#16281E" />
+            <Calendar size={18} color={Colors.forestDeep} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Select Date of Birth</Text>
@@ -126,7 +130,43 @@ export const DobPickerSheet: React.FC<DobPickerSheetProps> = ({
             onPress={onClose}
             style={styles.closeBtn}
             accessibilityLabel="Close date picker">
-            <X size={18} color="#2C4035" />
+            <X size={18} color={Colors.inkSecondary} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.navBar}>
+          <TouchableOpacity
+            style={styles.navArrowBtn}
+            onPress={() => {
+              if (clampedMonth === 0) {
+                setYear(y => Math.max(1945, y - 1));
+                setMonth(11);
+              } else {
+                setMonth(m => m - 1);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Previous month">
+            <ChevronLeft size={18} color={Colors.forestDeep} />
+          </TouchableOpacity>
+          <Text style={styles.navTitle}>
+            {MONTHS[clampedMonth]} {year}
+          </Text>
+          <TouchableOpacity
+            style={styles.navArrowBtn}
+            onPress={() => {
+              if (clampedMonth >= maxMonth) {
+                if (year < currentYear) {
+                  setYear(y => y + 1);
+                  setMonth(0);
+                }
+              } else {
+                setMonth(m => m + 1);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Next month">
+            <ChevronRight size={18} color={Colors.forestDeep} />
           </TouchableOpacity>
         </View>
 
@@ -211,17 +251,26 @@ export const DobPickerSheet: React.FC<DobPickerSheetProps> = ({
         </View>
 
         <View style={styles.footerRow}>
-          <TouchableOpacity
-            style={styles.cancelBtn}
-            onPress={onClose}
-            accessibilityRole="button">
-            <Text style={styles.cancelText}>Cancel</Text>
-          </TouchableOpacity>
+          {onClear ? (
+            <TouchableOpacity
+              style={styles.cancelBtn}
+              onPress={onClear}
+              accessibilityRole="button">
+              <Text style={styles.cancelText}>Clear</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.cancelBtn}
+              onPress={onClose}
+              accessibilityRole="button">
+              <Text style={styles.cancelText}>Cancel</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.confirmBtn}
             onPress={() => onConfirm(formatted)}
             accessibilityRole="button">
-            <Text style={styles.confirmText}>Apply Date</Text>
+            <Text style={styles.confirmText}>Save Date</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -246,24 +295,24 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(22, 40, 30, 0.45)',
+    backgroundColor: 'rgba(35, 20, 24, 0.45)',
   },
   sheetCard: {
-    backgroundColor: '#FFFDF9',
+    backgroundColor: Colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.sm,
     gap: Spacing.md,
     borderTopWidth: 1,
-    borderColor: '#E8DFD1',
+    borderColor: Colors.border,
     ...Shadows.elevated,
   },
   handle: {
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#DED4C4',
+    backgroundColor: Colors.border,
     alignSelf: 'center',
   },
   headerRow: {
@@ -275,28 +324,53 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#EAF2EC',
+    backgroundColor: Colors.ivoryWarm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
     fontFamily: FontFamilies.serif,
     fontSize: 18,
-    color: '#16281E',
+    color: Colors.inkPrimary,
   },
   subtitle: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12.5,
-    color: '#5E7A63',
+    color: Colors.forestDeep,
     marginTop: 1,
   },
   closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: Colors.ivoryWarm,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  navBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.ivoryWarm,
+    borderRadius: Radii.md,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: Colors.borderSubtle,
+  },
+  navArrowBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navTitle: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.inkPrimary,
   },
   columnsRow: {
     flexDirection: 'row',
@@ -304,17 +378,17 @@ const styles = StyleSheet.create({
   },
   column: {
     flex: 1,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: Colors.ivoryWarm,
     borderRadius: Radii.lg,
     padding: 6,
     borderWidth: 1,
-    borderColor: '#EAE1D2',
+    borderColor: Colors.borderSubtle,
   },
   colHeader: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 10,
     letterSpacing: 0.7,
-    color: '#5E7A63',
+    color: Colors.inkMuted,
     textAlign: 'center',
     paddingVertical: 4,
   },
@@ -327,15 +401,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cellActive: {
-    backgroundColor: '#16281E',
+    backgroundColor: Colors.forestDeep,
   },
   cellText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#2C4035',
+    color: Colors.inkSecondary,
   },
   cellTextActive: {
-    color: '#FFFDF9',
+    color: Colors.inkInverse,
   },
   footerRow: {
     flexDirection: 'row',
@@ -345,26 +419,26 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: MIN_TOUCH_TARGET,
     borderRadius: Radii.lg,
-    backgroundColor: '#FAF4EB',
+    backgroundColor: Colors.ivoryWarm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancelText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#2C4035',
+    color: Colors.inkSecondary,
   },
   confirmBtn: {
     flex: 1.4,
     minHeight: MIN_TOUCH_TARGET,
     borderRadius: Radii.lg,
-    backgroundColor: '#16281E',
+    backgroundColor: Colors.forestDeep,
     alignItems: 'center',
     justifyContent: 'center',
   },
   confirmText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 14,
-    color: '#FFFDF9',
+    color: Colors.inkInverse,
   },
 });

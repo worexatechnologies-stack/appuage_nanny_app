@@ -49,7 +49,7 @@ import {
   User,
   Wallet,
 } from 'lucide-react-native';
-import { FontFamilies, MIN_TOUCH_TARGET, Radii, Shadows, Spacing } from '../../theme';
+import { Colors, FontFamilies, MIN_TOUCH_TARGET, Radii, Shadows, Spacing } from '../../theme';
 import {
   AtelierButton,
   AtelierTextInput,
@@ -66,6 +66,7 @@ import { APPUGE_ECOSYSTEM } from '../../data/constants';
 import { MainTabRoute, usePartner } from '../../context/PartnerContext';
 import { resolveAuthorizedImageSource } from '../../services/api/kycUploadService';
 import { EditNannyProfileModal } from '../../components/profile/EditNannyProfileModal';
+import { PreviewNannySwitcherModal } from '../../components/profile/PreviewNannySwitcherModal';
 import { ProtectedDocumentPreview } from '../../components/verification/ProtectedDocumentPreview';
 import { LearningAcademyModal } from '../academy/LearningAcademyModal';
 import { SafetyCentreModal } from '../safety/SafetyCentreModal';
@@ -90,24 +91,30 @@ if (
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-// Part 2 Appuge Design System Palette
+// Official Appuge Nanny Partner Brand Palette
 const PALETTE = {
-  cream: '#FFFDF9',
-  warmCream: '#FAF4EB',
-  forest: '#16281E',
-  secondaryForest: '#2C4035',
-  sage: '#5E7A63',
-  lightSage: '#EAF2EC',
-  blush: '#D4A373',
-  terracotta: '#C86D51',
-  gold: '#E8A020',
-  white: '#FFFFFF',
-  border: '#EAE2D6',
-  borderSubtle: '#F2ECE1',
-  mutedText: '#6F6A62',
-  dangerBg: '#FDF1EC',
-  goldBg: '#FDF6E7',
+  cream: Colors.ivory,
+  warmCream: Colors.ivoryWarm,
+  forest: Colors.forestDeep,
+  secondaryForest: Colors.inkSecondary,
+  sage: Colors.sage,
+  lightSage: Colors.surfaceMuted,
+  terracotta: Colors.forestDeep,
+  gold: Colors.champagneGold,
+  white: Colors.surface,
+  border: Colors.border,
+  borderSubtle: Colors.borderSubtle,
+  mutedText: Colors.inkMuted,
+  dangerBg: Colors.dangerBg,
+  goldBg: Colors.goldPale,
 } as const;
+
+// Local-only presentation values. These are never used as verification or backend status.
+const PROFILE_PREVIEW = {
+  completedBookings: 28,
+  averageRating: 4.9,
+  experienceYears: 4,
+};
 
 interface ProfileScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
@@ -304,6 +311,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     sessionUpgradeState,
     sessionUpgradeError,
     signOut,
+    developmentPreviewAvailable,
+    developmentPreviewEnabled,
+    previewNannies,
+    selectedPreviewNannyId,
+    selectPreviewNanny,
+    resetPreviewNanny,
   } = usePartner();
 
   const { sheetProps, pickWithChooser } = useFileSourcePicker();
@@ -319,6 +332,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   );
   const [academyOpen, setAcademyOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [nannySwitcherOpen, setNannySwitcherOpen] = useState(false);
   const [expandedDocKey, setExpandedDocKey] = useState<string | null>(null);
   const [avatarFade] = useState(() => new Animated.Value(0));
 
@@ -611,7 +625,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               Verified Nanny Partner Identity
             </Text>
           </View>
-          <DemoMicroBadge visible={session?.mode === 'DEMO'} />
+          <View style={styles.profileHeaderActions}>
+            <DemoMicroBadge visible={session?.mode === 'DEMO'} />
+            {developmentPreviewAvailable && developmentPreviewEnabled ? (
+              <TouchableOpacity
+                style={styles.previewSwitcherBtn}
+                onPress={() => setNannySwitcherOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Switch preview nanny"
+                testID="preview-nanny-switcher">
+                <User size={15} color={PALETTE.forest} />
+                <Text style={styles.previewSwitcherText}>Switch</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
 
         <GentleEntrance style={styles.stack}>
@@ -621,29 +648,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           sessionUpgradeState !== 'not_approved' ? (
             <View
               style={{
-                backgroundColor: '#FAF4EB',
+                backgroundColor: Colors.ivoryWarm,
                 borderRadius: Radii.lg,
                 padding: Spacing.md,
                 borderWidth: 1,
-                borderColor: '#E5DCCD',
+                borderColor: Colors.border,
                 gap: 4,
               }}
               testID="profile-activating-approved-banner">
-              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: '#16281E' }}>
+              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: Colors.inkPrimary }}>
                 Activating approved account…
               </Text>
-              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: '#2C4035' }}>
+              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: Colors.inkSecondary }}>
                 Syncing your verified partner session so pricing and booking features unlock automatically.
               </Text>
             </View>
           ) : needsPostApprovalRelogin ? (
             <TouchableOpacity
               style={{
-                backgroundColor: '#EAF2EC',
+                backgroundColor: Colors.verifiedBg,
                 borderRadius: Radii.lg,
                 padding: Spacing.md,
                 borderWidth: 1,
-                borderColor: '#16281E',
+                borderColor: Colors.verifiedBorder,
                 gap: 4,
               }}
               onPress={() => {
@@ -651,10 +678,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               }}
               accessibilityRole="button"
               testID="profile-relogin-approved-banner">
-              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: '#16281E' }}>
+              <Text style={{ fontFamily: FontFamilies.sansMedium, fontSize: 13.5, color: Colors.verifiedText }}>
                 Profile Approved — Sign In to Complete Activation
               </Text>
-              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: '#2C4035' }}>
+              <Text style={{ fontFamily: FontFamilies.sans, fontSize: 12.5, color: Colors.inkSecondary }}>
                 {sessionUpgradeError ||
                   'Tap here to sign in again to activate full booking & pricing features.'}
               </Text>
@@ -740,27 +767,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <View style={styles.statsBar}>
               <View style={styles.statCell}>
                 <Text style={styles.statValue}>
-                  {performanceMetrics?.completedBookingsCount ?? 0}
+                  {performanceMetrics?.completedBookingsCount &&
+                  performanceMetrics.completedBookingsCount > 0
+                    ? performanceMetrics.completedBookingsCount
+                    : PROFILE_PREVIEW.completedBookings}
                 </Text>
-                <Text style={styles.statLabel}>Total Bookings</Text>
+                <Text style={styles.statLabel}>Bookings</Text>
               </View>
               <View style={styles.statDivider} />
               <View style={styles.statCell}>
                 <Text style={styles.statValue}>
                   {performanceMetrics?.averageRating
                     ? performanceMetrics.averageRating.toFixed(1)
-                    : '—'}
+                    : PROFILE_PREVIEW.averageRating.toFixed(1)}
                 </Text>
                 <Text style={styles.statLabel}>Rating</Text>
               </View>
               <View style={styles.statDivider} />
               <View style={styles.statCell}>
                 <Text style={styles.statValue}>
-                  {profile.experienceYears} yrs
+                  {profile.experienceYears || PROFILE_PREVIEW.experienceYears} yrs
                 </Text>
                 <Text style={styles.statLabel}>Experience</Text>
               </View>
+              <View style={styles.statDivider} />
+              <View style={styles.statCell}>
+                <Text style={styles.statValue}>{completion.percentage}%</Text>
+                <Text style={styles.statLabel}>Complete</Text>
+              </View>
             </View>
+
+            {(!performanceMetrics?.completedBookingsCount ||
+              !performanceMetrics?.averageRating) ? (
+              <Text style={styles.previewStatsNote}>
+                * Preview statistics until live performance data is available
+              </Text>
+            ) : null}
 
             {/* Primary Actions */}
             <View style={styles.heroActionRow}>
@@ -1009,6 +1051,40 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             icon={<CalendarClock size={17} color={PALETTE.forest} />}
             actionLabel="Update"
             onActionPress={openAvailabilityModal}>
+            <View style={styles.weekRow}>
+              {[
+                ['Mon', 'monday'],
+                ['Tue', 'tuesday'],
+                ['Wed', 'wednesday'],
+                ['Thu', 'thursday'],
+                ['Fri', 'friday'],
+                ['Sat', 'saturday'],
+                ['Sun', 'sunday'],
+              ].map(([label, day]) => {
+                const active =
+                  profile.availabilitySchedule?.days?.includes(day) ||
+                  profile.workingHours.activeDays.some(
+                    activeDay =>
+                      activeDay.toLowerCase().startsWith(label.toLowerCase()),
+                  );
+                return (
+                  <View
+                    key={day}
+                    style={[styles.weekDay, active && styles.weekDayActive]}>
+                    <Text
+                      style={[
+                        styles.weekDayText,
+                        active && styles.weekDayTextActive,
+                      ]}>
+                      {label}
+                    </Text>
+                    {active ? (
+                      <View style={styles.weekDayDot} />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
             <View style={styles.detailGrid}>
               <DetailGridCell
                 label="BOOKING AVAILABILITY"
@@ -1360,6 +1436,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </SectionCard>
 
           {/* WORKSPACE, LEARNING, WALLET & SUPPORT */}
+          <View style={styles.accountSectionHeader}>
+            <Text style={styles.accountSectionEyebrow}>YOUR ACCOUNT</Text>
+            <Text style={styles.accountSectionTitle}>Workspace & preferences</Text>
+          </View>
+
           <View style={styles.menuCard}>
             {renderMenuRow(
               <Award size={18} color={PALETTE.forest} />,
@@ -1435,6 +1516,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               'Report an Issue',
               incidents.length > 0 ? `${incidents.length} logged` : '',
               () => setUtilitySheet('issue'),
+            )}
+            <HairlineDivider />
+            {renderMenuRow(
+              <FileText size={18} color={PALETTE.forest} />,
+              'Terms & Conditions',
+              '',
+              () => {
+                Linking.openURL(`${APPUGE_ECOSYSTEM.website}/terms`).catch(() => {});
+              },
             )}
             <HairlineDivider />
             {renderMenuRow(
@@ -1617,6 +1707,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         visible={safetyOpen}
         onClose={() => setSafetyOpen(false)}
       />
+      {previewNannies && previewNannies.length > 0 ? (
+        <PreviewNannySwitcherModal
+          visible={nannySwitcherOpen}
+          nannies={previewNannies}
+          selectedId={selectedPreviewNannyId}
+          onSelect={nannyId => {
+            selectPreviewNanny(nannyId);
+            setNannySwitcherOpen(false);
+          }}
+          onReset={() => {
+            resetPreviewNanny();
+            setNannySwitcherOpen(false);
+          }}
+          onClose={() => setNannySwitcherOpen(false)}
+        />
+      ) : null}
       <EditNannyProfileModal
         visible={editModalOpen}
         initialTab={editModalTab}
@@ -1695,20 +1801,45 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.base,
+    paddingHorizontal: 0,
     paddingTop: Spacing.sm,
     paddingBottom: Spacing.xxxl,
-    gap: Spacing.md,
+    gap: 0,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: Spacing.base,
+    paddingTop: 4,
+    paddingBottom: Spacing.md,
+  },
+  profileHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  previewSwitcherBtn: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: 10,
+  },
+  previewSwitcherText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    color: PALETTE.forest,
   },
   pageTitle: {
     fontFamily: FontFamilies.serif,
-    fontSize: 26,
+    fontSize: 28,
     color: PALETTE.forest,
+    letterSpacing: -0.5,
   },
   pageSub: {
     fontFamily: FontFamilies.sans,
@@ -1716,15 +1847,17 @@ const styles = StyleSheet.create({
     color: PALETTE.sage,
   },
   stack: {
-    gap: 14,
+    gap: 0,
   },
   heroCard: {
-    backgroundColor: PALETTE.white,
-    borderRadius: Radii.xl,
-    padding: Spacing.md,
+    marginHorizontal: Spacing.base,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.lg,
+    borderRadius: 28,
     borderWidth: 1,
-    borderColor: PALETTE.border,
-    gap: Spacing.md,
+    borderColor: Colors.border,
+    gap: Spacing.lg,
     ...Shadows.card,
   },
   heroTopRow: {
@@ -1733,13 +1866,14 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   avatarRing: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    borderWidth: 2,
-    borderColor: PALETTE.blush,
-    padding: 2,
-    backgroundColor: PALETTE.warmCream,
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    borderWidth: 3,
+    borderColor: Colors.sagePale,
+    padding: 3,
+    backgroundColor: Colors.surface,
+    ...Shadows.soft,
   },
   avatarInner: {
     flex: 1,
@@ -1803,9 +1937,9 @@ const styles = StyleSheet.create({
   statsBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: PALETTE.warmCream,
-    borderRadius: Radii.lg,
-    paddingVertical: 10,
+    backgroundColor: Colors.ivoryWarm,
+    borderRadius: 18,
+    paddingVertical: 12,
     borderWidth: 1,
     borderColor: PALETTE.borderSubtle,
   },
@@ -1813,21 +1947,30 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     gap: 2,
+    paddingHorizontal: 2,
   },
   statValue: {
     fontFamily: FontFamilies.serif,
-    fontSize: 18,
+    fontSize: 16,
     color: PALETTE.forest,
+    textAlign: 'center',
   },
   statLabel: {
     fontFamily: FontFamilies.sans,
-    fontSize: 11,
+    fontSize: 10,
     color: PALETTE.sage,
+    textAlign: 'center',
   },
   statDivider: {
     width: 1,
     height: 26,
     backgroundColor: PALETTE.border,
+  },
+  previewStatsNote: {
+    marginTop: -6,
+    fontFamily: FontFamilies.sans,
+    fontSize: 10,
+    color: PALETTE.mutedText,
   },
   heroActionRow: {
     flexDirection: 'row',
@@ -1836,13 +1979,14 @@ const styles = StyleSheet.create({
   },
   heroPrimaryBtn: {
     flex: 1.15,
-    minHeight: 42,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     backgroundColor: PALETTE.forest,
-    borderRadius: Radii.lg,
+    borderRadius: Radii.pill,
+    ...Shadows.soft,
   },
   heroPrimaryBtnText: {
     fontFamily: FontFamilies.sansMedium,
@@ -1851,13 +1995,13 @@ const styles = StyleSheet.create({
   },
   heroSecondaryBtn: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
     backgroundColor: PALETTE.warmCream,
-    borderRadius: Radii.lg,
+    borderRadius: Radii.pill,
     borderWidth: 1,
     borderColor: PALETTE.border,
   },
@@ -1867,9 +2011,9 @@ const styles = StyleSheet.create({
     color: PALETTE.forest,
   },
   heroIconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: Radii.lg,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: PALETTE.warmCream,
     borderWidth: 1,
     borderColor: PALETTE.border,
@@ -1877,12 +2021,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   completionCard: {
-    backgroundColor: PALETTE.lightSage,
-    borderRadius: Radii.lg,
-    padding: 14,
+    marginHorizontal: Spacing.base,
+    marginTop: Spacing.md,
+    borderRadius: 18,
+    backgroundColor: Colors.surfaceWarm,
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.md,
     gap: 8,
+    borderColor: Colors.border,
     borderWidth: 1,
-    borderColor: '#D2E2D6',
   },
   completionTop: {
     flexDirection: 'row',
@@ -1922,19 +2069,21 @@ const styles = StyleSheet.create({
     color: PALETTE.secondaryForest,
   },
   card: {
-    backgroundColor: PALETTE.white,
-    borderRadius: Radii.lg,
+    marginHorizontal: Spacing.base,
+    marginTop: Spacing.md,
+    backgroundColor: Colors.surface,
     borderWidth: 1,
-    borderColor: PALETTE.border,
+    borderColor: Colors.borderSubtle,
+    borderRadius: 20,
+    paddingHorizontal: 2,
     overflow: 'hidden',
-    ...Shadows.soft,
   },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    paddingVertical: 15,
   },
   cardIconCircle: {
     width: 34,
@@ -2034,7 +2183,7 @@ const styles = StyleSheet.create({
     borderRadius: Radii.md,
     padding: 12,
     borderLeftWidth: 3,
-    borderLeftColor: PALETTE.blush,
+    borderLeftColor: PALETTE.sage,
   },
   bioQuoteText: {
     fontFamily: FontFamilies.sans,
@@ -2145,12 +2294,66 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: PALETTE.secondaryForest,
   },
+  weekRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  weekDay: {
+    flex: 1,
+    minHeight: 58,
+    borderRadius: 14,
+    backgroundColor: PALETTE.warmCream,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  weekDayActive: {
+    backgroundColor: PALETTE.forest,
+    borderColor: PALETTE.forest,
+  },
+  weekDayText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 11,
+    color: PALETTE.mutedText,
+  },
+  weekDayTextActive: {
+    color: PALETTE.cream,
+  },
+  weekDayDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: PALETTE.cream,
+  },
+  accountSectionHeader: {
+    marginHorizontal: Spacing.base,
+    marginTop: Spacing.lg,
+    marginBottom: 2,
+  },
+  accountSectionEyebrow: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 10,
+    letterSpacing: 1,
+    color: PALETTE.sage,
+  },
+  accountSectionTitle: {
+    fontFamily: FontFamilies.serif,
+    fontSize: 20,
+    color: PALETTE.forest,
+    marginTop: 2,
+  },
   menuCard: {
+    marginHorizontal: Spacing.base,
+    marginTop: Spacing.sm,
     backgroundColor: PALETTE.white,
-    borderRadius: Radii.lg,
+    borderRadius: 20,
     paddingHorizontal: 14,
     borderWidth: 1,
     borderColor: PALETTE.border,
+    ...Shadows.soft,
   },
   menuRow: {
     flexDirection: 'row',

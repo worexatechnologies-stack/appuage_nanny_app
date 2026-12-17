@@ -16,6 +16,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   FileCheck2,
   Inbox,
@@ -118,6 +119,10 @@ interface AtelierTextInputProps extends TextInputProps {
   label?: string;
   error?: string;
   helperRight?: string;
+  leftIcon?: React.ReactNode;
+  rightIcon?: React.ReactNode;
+  onClear?: () => void;
+  disabled?: boolean;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -125,35 +130,209 @@ export const AtelierTextInput: React.FC<AtelierTextInputProps> = ({
   label,
   error,
   helperRight,
+  leftIcon,
+  rightIcon,
+  onClear,
+  disabled = false,
   containerStyle,
   style,
   multiline,
   keyboardType,
+  value,
+  onFocus,
+  onBlur,
+  editable,
   ...rest
+}) => {
+  const [focused, setFocused] = useState(false);
+  const isDisabled = disabled || editable === false;
+  const showClear =
+    Boolean(onClear) && !isDisabled && typeof value === 'string' && value.length > 0;
+
+  return (
+    <View style={[styles.inputGroup, containerStyle]}>
+      {label || helperRight ? (
+        <View style={styles.inputLabelRow}>
+          {label ? <Text style={Typography.label}>{label}</Text> : <View />}
+          {helperRight ? (
+            <Text style={Typography.caption}>{helperRight}</Text>
+          ) : null}
+        </View>
+      ) : null}
+      <View
+        style={[
+          styles.inputFieldWrap,
+          multiline && styles.inputFieldWrapMultiline,
+          focused && styles.inputFieldWrapFocused,
+          Boolean(error) && styles.inputBoxError,
+          isDisabled && styles.inputFieldWrapDisabled,
+        ]}>
+        {leftIcon ? <View style={styles.inputIconSlot}>{leftIcon}</View> : null}
+        <TextInput
+          value={value}
+          editable={!isDisabled}
+          placeholderTextColor={Colors.inkSubtle}
+          keyboardAppearance="light"
+          keyboardType={keyboardType}
+          multiline={multiline}
+          textAlignVertical={multiline ? 'top' : 'center'}
+          onFocus={e => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={e => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          style={[
+            styles.inputInner,
+            multiline && styles.inputMultiline,
+            isDisabled && styles.inputTextDisabled,
+            style,
+          ]}
+          {...rest}
+        />
+        {showClear ? (
+          <TouchableOpacity
+            onPress={onClear}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`Clear ${label || 'input'}`}>
+            <X size={16} color={Colors.inkMuted} />
+          </TouchableOpacity>
+        ) : rightIcon ? (
+          <View style={styles.inputIconSlot}>{rightIcon}</View>
+        ) : null}
+      </View>
+      {error ? (
+        <Text style={styles.inputErrorText} accessibilityRole="alert">
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
+};
+
+/* ── Premium Dropdown & Multi-Select Trigger Fields ───────────────────────── */
+
+export const PremiumDropdownField: React.FC<{
+  label?: string;
+  valueLabel?: string | null;
+  placeholder?: string;
+  error?: string;
+  leftIcon?: React.ReactNode;
+  disabled?: boolean;
+  onPress: () => void;
+  testID?: string;
+}> = ({
+  label,
+  valueLabel,
+  placeholder = 'Select an option',
+  error,
+  leftIcon,
+  disabled = false,
+  onPress,
+  testID,
 }) => (
-  <View style={[styles.inputGroup, containerStyle]}>
-    {label || helperRight ? (
+  <View style={styles.inputGroup}>
+    {label ? <Text style={Typography.label}>{label}</Text> : null}
+    <TouchableOpacity
+      style={[
+        styles.inputFieldWrap,
+        Boolean(error) && styles.inputBoxError,
+        disabled && styles.inputFieldWrapDisabled,
+      ]}
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={label || placeholder}
+      testID={testID}>
+      {leftIcon ? <View style={styles.inputIconSlot}>{leftIcon}</View> : null}
+      <Text
+        style={[
+          styles.dropdownValueText,
+          !valueLabel && styles.dropdownPlaceholderText,
+        ]}
+        numberOfLines={1}>
+        {valueLabel || placeholder}
+      </Text>
+      <ChevronDown size={18} color={Colors.inkMuted} />
+    </TouchableOpacity>
+    {error ? (
+      <Text style={styles.inputErrorText} accessibilityRole="alert">
+        {error}
+      </Text>
+    ) : null}
+  </View>
+);
+
+export const PremiumMultiSelectField: React.FC<{
+  label?: string;
+  selectedItems: Array<{ value: string; label: string }>;
+  placeholder?: string;
+  error?: string;
+  onOpen: () => void;
+  onRemoveItem?: (value: string) => void;
+  testID?: string;
+}> = ({
+  label,
+  selectedItems,
+  placeholder = 'Tap to select',
+  error,
+  onOpen,
+  onRemoveItem,
+  testID,
+}) => (
+  <View style={styles.inputGroup}>
+    {label ? (
       <View style={styles.inputLabelRow}>
-        {label ? <Text style={Typography.label}>{label}</Text> : <View />}
-        {helperRight ? (
-          <Text style={Typography.caption}>{helperRight}</Text>
+        <Text style={Typography.label}>{label}</Text>
+        {selectedItems.length > 0 ? (
+          <Text style={Typography.captionStrong}>
+            {selectedItems.length} selected
+          </Text>
         ) : null}
       </View>
     ) : null}
-    <TextInput
-      placeholderTextColor={Colors.inkSubtle}
-      keyboardAppearance="light"
-      keyboardType={keyboardType}
-      multiline={multiline}
-      textAlignVertical={multiline ? 'top' : 'center'}
-      style={[
-        styles.inputBox,
-        multiline && styles.inputMultiline,
-        Boolean(error) && styles.inputBoxError,
-        style,
-      ]}
-      {...rest}
-    />
+    <TouchableOpacity
+      style={[styles.inputFieldWrap, Boolean(error) && styles.inputBoxError]}
+      onPress={onOpen}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={label || placeholder}
+      testID={testID}>
+      <Text
+        style={[
+          styles.dropdownValueText,
+          selectedItems.length === 0 && styles.dropdownPlaceholderText,
+        ]}
+        numberOfLines={1}>
+        {selectedItems.length > 0
+          ? `${selectedItems.length} selected · Tap to edit`
+          : placeholder}
+      </Text>
+      <ChevronDown size={18} color={Colors.inkMuted} />
+    </TouchableOpacity>
+    {selectedItems.length > 0 ? (
+      <View style={styles.multiChipWrap}>
+        {selectedItems.map(item => (
+          <TouchableOpacity
+            key={item.value}
+            style={styles.multiSelectedChip}
+            onPress={() => onRemoveItem?.(item.value)}
+            disabled={!onRemoveItem}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${item.label}`}>
+            <Text style={styles.multiSelectedChipText}>{item.label}</Text>
+            {onRemoveItem ? (
+              <X size={12} color={Colors.forestDeep} strokeWidth={2.5} />
+            ) : null}
+          </TouchableOpacity>
+        ))}
+      </View>
+    ) : null}
     {error ? (
       <Text style={styles.inputErrorText} accessibilityRole="alert">
         {error}
@@ -430,6 +609,13 @@ export const NotificationRow: React.FC<{
         <CreditCard size={17} color={Colors.terracottaDeep} strokeWidth={2} />
       ),
     },
+    PAYMENT: {
+      bg: Colors.sagePale,
+      fg: Colors.forestDeep,
+      icon: (
+        <CreditCard size={17} color={Colors.forestDeep} strokeWidth={2} />
+      ),
+    },
     ACCOUNT: {
       bg: Colors.ivoryWarm,
       fg: Colors.inkSecondary,
@@ -500,6 +686,76 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  inputFieldWrap: {
+    minHeight: 50,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.inputGrey,
+    borderWidth: 1,
+    borderColor: Colors.inputGrey,
+    paddingHorizontal: Spacing.base,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  inputFieldWrapMultiline: {
+    alignItems: 'flex-start',
+    paddingVertical: Spacing.sm,
+  },
+  inputFieldWrapFocused: {
+    borderColor: Colors.forest,
+    backgroundColor: Colors.surface,
+  },
+  inputFieldWrapDisabled: {
+    backgroundColor: Colors.offlineBg,
+    borderColor: Colors.borderSubtle,
+  },
+  inputIconSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inputInner: {
+    flex: 1,
+    fontFamily: FontFamilies.sans,
+    fontSize: 15,
+    color: Colors.inkPrimary,
+    paddingVertical: 10,
+  },
+  inputTextDisabled: {
+    color: Colors.inkMuted,
+  },
+  dropdownValueText: {
+    flex: 1,
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 15,
+    color: Colors.inkPrimary,
+  },
+  dropdownPlaceholderText: {
+    fontFamily: FontFamilies.sans,
+    color: Colors.inkSubtle,
+  },
+  multiChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+    paddingTop: 2,
+  },
+  multiSelectedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.softAqua,
+    borderWidth: 1,
+    borderColor: Colors.forestDeep,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    borderRadius: Radii.pill,
+  },
+  multiSelectedChipText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.forestDeep,
+  },
   inputBox: {
     minHeight: 52,
     borderRadius: Radii.md,
@@ -510,9 +766,9 @@ const styles = StyleSheet.create({
     color: Colors.inkPrimary,
   },
   inputMultiline: {
-    minHeight: 112,
-    paddingTop: Spacing.md,
-    paddingBottom: Spacing.md,
+    minHeight: 96,
+    paddingTop: Spacing.xs,
+    paddingBottom: Spacing.xs,
   },
   inputBoxError: {
     borderWidth: 1,

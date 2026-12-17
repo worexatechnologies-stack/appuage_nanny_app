@@ -395,7 +395,8 @@ export function computeDetailedProfileCompletion(profile: PartnerProfile): {
       weight: 10,
       done: Boolean(
         (profile.languages?.length || 0) > 0 &&
-          (profile.preferredCare?.length || 0) > 0,
+          ((profile.preferredCare?.length || 0) > 0 ||
+            (profile.careTypes?.length || 0) > 0),
       ),
     },
     {
@@ -421,7 +422,13 @@ export function computeDetailedProfileCompletion(profile: PartnerProfile): {
     {
       label: 'KYC Verification',
       weight: 10,
-      done: countVerificationItemsReady(profile.verification).readyCount >= 3,
+      done:
+        countVerificationItemsReady(profile.verification).readyCount >= 3 ||
+        Boolean(
+          profile.kycDocuments?.identityProof &&
+            profile.kycDocuments?.addressProof &&
+            profile.kycDocuments?.medicalFitness,
+        ),
     },
   ];
 

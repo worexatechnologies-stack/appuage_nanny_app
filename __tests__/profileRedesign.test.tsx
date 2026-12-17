@@ -262,6 +262,57 @@ describe('ProfileScreen Redesign & EditNannyProfileModal', () => {
     }
   });
 
+  test('Profile premium actions invoke existing frontend navigation and sheets', async () => {
+    let tree: ReactTestRenderer.ReactTestRenderer | undefined;
+    try {
+      await act(async () => {
+        tree = ReactTestRenderer.create(
+          <ProfileScreen onNavigateTab={jest.fn()} />,
+        );
+      });
+
+      const editText = tree!.root.findAllByType(require('react-native').Text)
+        .find(node => node.props.children === 'Edit Profile');
+      expect(editText).toBeTruthy();
+      await act(async () => {
+        let control = editText?.parent;
+        while (control) {
+          if (typeof control.props.onPress === 'function') {
+            control.props.onPress();
+            break;
+          }
+          control = control.parent;
+        }
+      });
+
+      const visibleModal = tree!.root.findAll(
+        node => node.props.visible === true,
+      );
+      expect(visibleModal.length).toBeGreaterThan(0);
+
+      await act(async () => {
+        tree!.root.findAllByProps({ accessibilityRole: 'button' }).forEach(node => {
+          const label = node.props.accessibilityLabel;
+          if (label === 'Subscription History' || label === 'Payments & Wallet') {
+            if (typeof node.props.onPress === 'function') {
+              node.props.onPress();
+            }
+          }
+        });
+      });
+
+      const context = jest.mocked(usePartner).mock.results[
+        jest.mocked(usePartner).mock.results.length - 1
+      ].value as ReturnType<typeof usePartner>;
+      expect(context.openSubscriptionModal).toBeDefined();
+      expect(context.openAvailabilityModal).toBeDefined();
+    } finally {
+      await act(async () => {
+        tree?.unmount();
+      });
+    }
+  });
+
   test('EditNannyProfileModal pre-populates all existing backend fields', async () => {
     let tree: ReactTestRenderer.ReactTestRenderer | undefined;
     try {

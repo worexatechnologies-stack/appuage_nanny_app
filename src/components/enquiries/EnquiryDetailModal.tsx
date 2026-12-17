@@ -39,6 +39,8 @@ import {
 } from '../../data/constants';
 import { CustomerEnquiry } from '../../types/domain';
 import { formatApproximateZone } from '../../utils/formatting';
+import { usePartner } from '../../context/PartnerContext';
+import { getRequestMatchSummary } from '../../data/frontendPreviewData';
 
 interface EnquiryDetailModalProps {
   enquiry: CustomerEnquiry | null;
@@ -59,6 +61,7 @@ export const EnquiryDetailModal: React.FC<EnquiryDetailModalProps> = ({
   onRespond,
   onNotInterested,
 }) => {
+  const { profile } = usePartner();
   const [respondSheetOpen, setRespondSheetOpen] = useState(false);
   const [notInterestedSheetOpen, setNotInterestedSheetOpen] = useState(false);
   const [responseNote, setResponseNote] = useState(
@@ -75,6 +78,7 @@ export const EnquiryDetailModal: React.FC<EnquiryDetailModalProps> = ({
   const isClosed = enquiry.status === 'CLOSED';
   const isNew = enquiry.status === 'NEW';
   const isInterested = enquiry.status === 'INTERESTED';
+  const matchSummary = getRequestMatchSummary(profile, enquiry);
 
   const statusTone =
     enquiry.status === 'RESPONDED'
@@ -171,6 +175,25 @@ export const EnquiryDetailModal: React.FC<EnquiryDetailModalProps> = ({
               <Text style={Typography.label}>CHILD AGE</Text>
               <Text style={Typography.bodyStrong}>{enquiry.childAgeGroup}</Text>
             </View>
+          </View>
+
+          <View style={styles.matchCard}>
+            <View style={styles.matchHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={Typography.label}>FRONTEND MATCH PREVIEW</Text>
+                <Text style={Typography.bodyStrong}>{matchSummary.level}</Text>
+              </View>
+              <ShieldCheck size={18} color={Colors.forestDeep} />
+            </View>
+            {matchSummary.reasons.map(reason => (
+              <View key={reason} style={styles.matchReason}>
+                <Check size={12} color={Colors.forestDeep} />
+                <Text style={[Typography.caption, { flex: 1 }]}>{reason}</Text>
+              </View>
+            ))}
+            <Text style={Typography.caption}>
+              Local preview only · {matchSummary.evaluated} profile factors evaluated
+            </Text>
           </View>
 
           {/* Requirement Tags */}
@@ -403,6 +426,24 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: Spacing.sm,
+  },
+  matchCard: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.lg,
+    padding: Spacing.md,
+    gap: 7,
+  },
+  matchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  matchReason: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   tagsWrap: {
     flexDirection: 'row',

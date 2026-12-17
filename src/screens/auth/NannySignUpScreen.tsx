@@ -7,17 +7,18 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {
+  Check,
   ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   Lock,
   Mail,
   Phone,
-  ShieldCheck,
   User,
 } from 'lucide-react-native';
 import { Colors } from '../../theme';
-import { AtelierButton, GentleEntrance } from '../../components/ui';
+import { AtelierButton, GentleEntrance, PremiumBanner } from '../../components/ui';
 import { BrandCrestSvg } from '../../components/illustrations/CareIllustrations';
 import { usePartner } from '../../context/PartnerContext';
 import { PartnerApiError, getSafeErrorMessage } from '../../services/api/errors';
@@ -54,7 +55,7 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
   demoSection,
   initialPrefill,
 }) => {
-  const { requestOtp } = usePartner();
+  const { checkRegistrationAvailability, requestOtp } = usePartner();
   const { width, height } = useWindowDimensions();
   const isCompact = width < 360 || height < 700;
 
@@ -62,7 +63,10 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
   const [phoneDigits, setPhoneDigits] = useState('');
   const [email, setEmail] = useState(initialPrefill?.email || '');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [conflictAccountExists, setConflictAccountExists] = useState(false);
@@ -103,8 +107,18 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
       return;
     }
 
-    if (!hasGoogleSignupToken && password.length < 6) {
-      setErrorText('Please create a password (minimum 6 characters).');
+    if (!hasGoogleSignupToken && password.length < 8) {
+      setErrorText('Please create a password (minimum 8 characters).');
+      return;
+    }
+
+    if (!hasGoogleSignupToken && password !== confirmPassword) {
+      setErrorText('Passwords do not match. Please re-enter your password.');
+      return;
+    }
+
+    if (!termsAccepted) {
+      setErrorText('Please agree to the Terms & Conditions and Privacy Policy.');
       return;
     }
 
@@ -112,6 +126,12 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
     submitLockRef.current = true;
     setLoading(true);
     try {
+      await checkRegistrationAvailability({
+        fullName: fullName.trim(),
+        phone: apiPhone,
+        email: email.trim(),
+        password: hasGoogleSignupToken ? undefined : password,
+      });
       const res = await requestOtp(apiPhone, 'register');
       if (!mountedRef.current) {
         return;
@@ -150,27 +170,12 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
 
   return (
     <>
-      <GentleEntrance style={authStyles.headerBlock}>
-        <View style={authStyles.brandRow}>
-          <View style={authStyles.crestFrame}>
-            <BrandCrestSvg size={44} />
-          </View>
-          <View style={authStyles.kickerPill}>
-            <ShieldCheck size={13} color={Colors.goldDeep} />
-            <Text style={authStyles.kickerPillText}>NEW PARTNER SIGN UP</Text>
-          </View>
-        </View>
-
-        <Text
-          style={[
-            authStyles.heroTitle,
-            isCompact && authStyles.heroTitleCompact,
-          ]}>
-          Create Your Account
-        </Text>
-        <Text style={authStyles.heroSubtitle}>
-          Register using your mobile number and email address.
-        </Text>
+      <GentleEntrance>
+        <PremiumBanner
+          title="Create your nanny account"
+          subtitle="Join Appuge as a Nanny Partner."
+          progressPct={50}
+        />
       </GentleEntrance>
 
       <View
@@ -181,124 +186,198 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
         {initialPrefill?.notice ? (
           <View
             style={{
-              backgroundColor: '#FDF6E7',
+              backgroundColor: Colors.pendingBg,
               borderRadius: 10,
               padding: 10,
               borderWidth: 1,
-              borderColor: '#EBD39D',
+              borderColor: Colors.pendingBorder,
             }}>
-            <Text style={{ fontSize: 12.5, color: '#7D5411' }}>
+            <Text style={{ fontSize: 12.5, color: Colors.pendingText }}>
               {initialPrefill.notice}
             </Text>
           </View>
         ) : null}
+
         <View style={authStyles.fieldGroup}>
-          <Text style={authStyles.fieldLabel}>FULL NAME *</Text>
-          <View style={authStyles.phoneInputRow}>
-            <View style={{ paddingLeft: 12 }}>
-              <User size={16} color={Colors.inkMuted} />
+          <Text style={authStyles.fieldLabel}>Full Name *</Text>
+          <View style={authStyles.externalIconRow}>
+            <View style={authStyles.externalIconSlot}>
+              <User size={18} color={Colors.forest} />
             </View>
-            <TextInput
-              style={authStyles.phoneInput}
-              value={fullName}
-              onFocus={() => onInputFocus?.(false)}
-              onChangeText={t => {
-                setErrorText(null);
-                setFullName(t);
-              }}
-              placeholder="Full legal name"
-              placeholderTextColor={Colors.inkSubtle}
-              autoCapitalize="words"
-            />
+            <View style={[authStyles.phoneInputRow, { flex: 1 }]}>
+              <TextInput
+                style={authStyles.phoneInput}
+                value={fullName}
+                onFocus={() => onInputFocus?.(false)}
+                onChangeText={t => {
+                  setErrorText(null);
+                  setFullName(t);
+                }}
+                placeholder="Enter your full name"
+                placeholderTextColor={Colors.inkSubtle}
+                autoCapitalize="words"
+              />
+            </View>
           </View>
         </View>
 
         <View style={authStyles.fieldGroup}>
-          <Text style={authStyles.fieldLabel}>MOBILE NUMBER *</Text>
-          <View style={authStyles.phoneInputRow}>
+          <Text style={authStyles.fieldLabel}>Mobile Number *</Text>
+          <View style={authStyles.externalIconRow}>
+            <View style={authStyles.externalIconSlot}>
+              <Phone size={18} color={Colors.forest} />
+            </View>
             <TouchableOpacity
-              style={authStyles.countryPrefix}
+              style={[authStyles.countryPrefix, { height: 50, borderRadius: 14, borderRightWidth: 0 }]}
               onPress={onOpenCountryPicker}
               accessibilityRole="button">
               <Text style={authStyles.countryText}>{countryCode}</Text>
               <ChevronDown size={14} color={Colors.forestDeep} />
             </TouchableOpacity>
-            <View style={{ paddingLeft: 8 }}>
-              <Phone size={15} color={Colors.inkMuted} />
+            <View style={[authStyles.phoneInputRow, { flex: 1 }]}>
+              <TextInput
+                style={authStyles.phoneInput}
+                value={cleanPhone}
+                onFocus={() => onInputFocus?.(false)}
+                onChangeText={t => {
+                  setErrorText(null);
+                  setPhoneDigits(t);
+                }}
+                placeholder="Enter mobile number"
+                placeholderTextColor={Colors.inkSubtle}
+                keyboardType="phone-pad"
+                maxLength={10}
+              />
             </View>
-            <TextInput
-              style={authStyles.phoneInput}
-              value={cleanPhone}
-              onFocus={() => onInputFocus?.(false)}
-              onChangeText={t => {
-                setErrorText(null);
-                setPhoneDigits(t);
-              }}
-              placeholder="10-digit mobile number"
-              placeholderTextColor={Colors.inkSubtle}
-              keyboardType="phone-pad"
-              maxLength={10}
-            />
           </View>
         </View>
 
         <View style={authStyles.fieldGroup}>
-          <Text style={authStyles.fieldLabel}>EMAIL ADDRESS *</Text>
-          <View style={authStyles.phoneInputRow}>
-            <View style={{ paddingLeft: 12 }}>
-              <Mail size={16} color={Colors.inkMuted} />
+          <Text style={authStyles.fieldLabel}>Email Address *</Text>
+          <View style={authStyles.externalIconRow}>
+            <View style={authStyles.externalIconSlot}>
+              <Mail size={18} color={Colors.forest} />
             </View>
-            <TextInput
-              style={authStyles.phoneInput}
-              value={email}
-              onFocus={() => onInputFocus?.(!hasGoogleSignupToken ? false : true)}
-              onChangeText={t => {
-                setErrorText(null);
-                setEmail(t);
-              }}
-              placeholder="you@example.com"
-              placeholderTextColor={Colors.inkSubtle}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
+            <View style={[authStyles.phoneInputRow, { flex: 1 }]}>
+              <TextInput
+                style={authStyles.phoneInput}
+                value={email}
+                onFocus={() => onInputFocus?.(!hasGoogleSignupToken ? false : true)}
+                onChangeText={t => {
+                  setErrorText(null);
+                  setEmail(t);
+                }}
+                placeholder="Enter your email address"
+                placeholderTextColor={Colors.inkSubtle}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
           </View>
         </View>
 
         {!hasGoogleSignupToken ? (
-          <View style={authStyles.fieldGroup}>
-            <Text style={authStyles.fieldLabel}>CREATE PASSWORD *</Text>
-            <View style={authStyles.phoneInputRow}>
-              <View style={{ paddingLeft: 12 }}>
-                <Lock size={16} color={Colors.inkMuted} />
+          <>
+            <View style={authStyles.fieldGroup}>
+              <Text style={authStyles.fieldLabel}>Create Password *</Text>
+              <View style={authStyles.externalIconRow}>
+                <View style={authStyles.externalIconSlot}>
+                  <Lock size={18} color={Colors.forest} />
+                </View>
+                <View style={[authStyles.phoneInputRow, { flex: 1 }]}>
+                  <TextInput
+                    style={authStyles.phoneInput}
+                    value={password}
+                    onFocus={() => onInputFocus?.(true)}
+                    onChangeText={t => {
+                      setErrorText(null);
+                      setPassword(t);
+                    }}
+                    placeholder="Create a password"
+                    placeholderTextColor={Colors.inkSubtle}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    testID="signup-password-input"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(p => !p)}
+                    style={{ paddingHorizontal: 12, justifyContent: 'center' }}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
+                    {showPassword ? (
+                      <EyeOff size={17} color={Colors.inkMuted} />
+                    ) : (
+                      <Eye size={17} color={Colors.inkMuted} />
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
-              <TextInput
-                style={authStyles.phoneInput}
-                value={password}
-                onFocus={() => onInputFocus?.(true)}
-                onChangeText={t => {
-                  setErrorText(null);
-                  setPassword(t);
-                }}
-                placeholder="Minimum 6 characters"
-                placeholderTextColor={Colors.inkSubtle}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                testID="signup-password-input"
-              />
-              <TouchableOpacity
-                onPress={() => setShowPassword(p => !p)}
-                style={{ paddingHorizontal: 12, justifyContent: 'center' }}
-                accessibilityRole="button"
-                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
-                {showPassword ? (
-                  <EyeOff size={17} color={Colors.inkMuted} />
-                ) : (
-                  <Eye size={17} color={Colors.inkMuted} />
-                )}
-              </TouchableOpacity>
             </View>
-          </View>
+
+            <View style={authStyles.fieldGroup}>
+              <Text style={authStyles.fieldLabel}>Confirm Password *</Text>
+              <View style={authStyles.externalIconRow}>
+                <View style={authStyles.externalIconSlot}>
+                  <Lock size={18} color={Colors.forest} />
+                </View>
+                <View style={[authStyles.phoneInputRow, { flex: 1 }]}>
+                  <TextInput
+                    style={authStyles.phoneInput}
+                    value={confirmPassword}
+                    onFocus={() => onInputFocus?.(true)}
+                    onChangeText={t => {
+                      setErrorText(null);
+                      setConfirmPassword(t);
+                    }}
+                    placeholder="Confirm your password"
+                    placeholderTextColor={Colors.inkSubtle}
+                    secureTextEntry={!showConfirmPassword}
+                    autoCapitalize="none"
+                    testID="signup-confirm-password-input"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowConfirmPassword(p => !p)}
+                    style={{ paddingHorizontal: 12, justifyContent: 'center' }}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                    }>
+                    {showConfirmPassword ? (
+                      <EyeOff size={17} color={Colors.inkMuted} />
+                    ) : (
+                      <Eye size={17} color={Colors.inkMuted} />
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </>
         ) : null}
+
+        <TouchableOpacity
+          style={authStyles.termsRow}
+          activeOpacity={0.8}
+          onPress={() => {
+            setErrorText(null);
+            setTermsAccepted(v => !v);
+          }}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: termsAccepted }}>
+          <View
+            style={[
+              authStyles.termsCheckbox,
+              termsAccepted && authStyles.termsCheckboxChecked,
+            ]}>
+            {termsAccepted ? (
+              <Check size={14} color={Colors.inkInverse} strokeWidth={2.8} />
+            ) : null}
+          </View>
+          <Text style={authStyles.termsText}>
+            I agree to the{' '}
+            <Text style={authStyles.termsLink}>Terms & Conditions</Text> and{' '}
+            <Text style={authStyles.termsLink}>Privacy Policy</Text>
+          </Text>
+        </TouchableOpacity>
 
         {errorText ? (
           <View style={authStyles.errorBanner}>
@@ -323,7 +402,12 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
         ) : null}
 
         <AtelierButton
-          label={loading ? 'Sending OTP...' : 'Continue'}
+          label={loading ? 'Sending OTP...' : 'Register'}
+          rightIcon={
+            !loading ? (
+              <ChevronRight size={17} color={Colors.inkInverse} />
+            ) : undefined
+          }
           onPress={handleContinue}
           loading={loading}
           disabled={loading}
@@ -339,7 +423,7 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
             marginTop: 4,
           }}>
           <Text style={{ fontSize: 13, color: Colors.inkMuted }}>
-            Already registered?
+            Already have an account?
           </Text>
           <TouchableOpacity
             onPress={onSwitchToLogin}
@@ -349,9 +433,9 @@ export const NannySignUpScreen: React.FC<NannySignUpScreenProps> = ({
               style={{
                 fontSize: 13,
                 fontWeight: '600',
-                color: Colors.forestDeep,
+                color: Colors.forest,
               }}>
-              Log In
+              Login
             </Text>
           </TouchableOpacity>
         </View>

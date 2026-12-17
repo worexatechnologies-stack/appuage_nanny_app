@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   ScrollView,
   StatusBar,
@@ -16,8 +17,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   Baby,
+  Calendar,
   Camera,
   Check,
+  ChevronRight,
   Clock,
   HeartHandshake,
   Home,
@@ -26,6 +29,7 @@ import {
   Star,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import {
   Colors,
@@ -41,14 +45,19 @@ import {
   AtelierSearchBar,
   AtelierTextInput,
   DobPickerSheet,
+  DocumentUploadCard,
   FileSourcePickerSheet,
   GentleEntrance,
   HairlineDivider,
+  InlineDropdown,
   NumericKeyboardAccessory,
+  PremiumCard,
   ProgressBar,
+  ProgressIndicator,
   SelectionChip,
   SelectionTile,
   StepProgressBar,
+  TimeRangePickerModal,
   UploadSlotCard,
   useFileSourcePicker,
 } from '../../components/ui';
@@ -68,7 +77,6 @@ import {
   PreferredCareType,
   ProfileCreationStep,
 } from '../../types/domain';
-import { AdditionalServicesSelector } from '../../components/services/AdditionalServicesSelector';
 import { localPreferenceStorage } from '../../services/secureAuthStorage';
 import {
   BackendKycDocType,
@@ -79,6 +87,11 @@ import { requestApproximateLocationPermission } from '../../services/permissions
 import { normalizePhoneE164, validateEmailFormat } from '../auth/authStyles';
 import { ProtectedDocumentPreview } from '../../components/verification/ProtectedDocumentPreview';
 import {
+  Step3LanguagesAvailabilityView,
+  buildAutoAvailabilitySummary,
+} from '../../components/onboarding/Step3LanguagesAvailabilityView';
+import {
+  calculateAgeFromDob,
   computeProfileCompletion,
   formatDateDDMMYYYY,
   getInitials,
@@ -86,15 +99,26 @@ import {
 } from '../../utils/formatting';
 import { usePartner } from '../../context/PartnerContext';
 
-const STEP_LABELS: Record<ProfileCreationStep, string> = {
-  1: 'Personal & address',
-  2: 'Experience',
+const TOTAL_STEPS = 7;
+
+const STEP_LABELS: Record<number, string> = {
+  1: 'Personal profile',
+  2: 'Your care experience',
   3: 'Languages & schedule',
-  4: 'Care & age groups',
-  5: 'Locations & intro',
-  6: 'KYC documents',
+  4: 'Preferred care',
+  5: 'Service locations',
+  6: 'Verification documents',
   7: 'Review & submit',
 };
+
+const WORK_TYPE_OPTIONS = ['Full Time', 'Part Time', 'Live-in Nanny'] as const;
+
+const WORK_ARRANGEMENT_OPTIONS = [
+  { id: 'part_time_hourly', label: 'Part-time / Hourly', desc: 'Hourly care with a selected daily schedule' },
+  { id: 'full_time_day', label: 'Full-time Day', desc: '8-hour and/or 12-hour daytime shifts' },
+  { id: 'night_overnight', label: 'Night / Overnight', desc: 'Night care for newborns and infants' },
+  { id: 'live_in', label: 'Live-in', desc: 'Residential care with weekly rest days' },
+] as const;
 
 const CANONICAL_CARE_TYPES = [
   { id: 'newborn', label: 'Newborn Care', desc: '0–3 months routine & feeding' },
@@ -117,6 +141,8 @@ const GENDER_OPTIONS = [
   'Other',
   'Prefer not to say',
 ] as const;
+
+const SERVICE_RADIUS_OPTIONS = [5, 10, 15, 20, 30, 50] as const;
 
 const WEEKDAY_OPTIONS = [
   { id: 'monday', label: 'Mon' },
@@ -215,6 +241,7 @@ export const RegistrationWizardScreen: React.FC = () => {
   const [reverifyBusy, setReverifyBusy] = useState(false);
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationHelperNote, setLocationHelperNote] = useState<string | null>(null);
+  const [radiusTrackWidth, setRadiusTrackWidth] = useState(0);
   const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
   const [uploadingDocs, setUploadingDocs] = useState<Record<string, boolean>>({});
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
@@ -224,6 +251,21 @@ export const RegistrationWizardScreen: React.FC = () => {
   >({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [stepSaving, setStepSaving] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<
+    | 'gender'
+    | 'city'
+    | 'experience'
+    | 'radius'
+    | 'skills'
+    | 'languages'
+    | 'weekdays'
+    | 'careTypes'
+    | 'ageGroups'
+    | 'serviceAreas'
+    | null
+  >(null);
+  const [timeRangeOpen, setTimeRangeOpen] = useState(false);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const initialTimingsList = Array.isArray(profile?.availabilitySchedule?.timings)
     ? profile.availabilitySchedule.timings
@@ -426,6 +468,10 @@ export const RegistrationWizardScreen: React.FC = () => {
     setDraft(prev => ({ ...prev, [key]: val }));
   };
 
+  useEffect(() => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+  }, [draft.currentStep]);
+
   const toggleCanonicalCareType = (careId: string) => {
     setErrorText(null);
     setDraft(prev => {
@@ -530,6 +576,28 @@ export const RegistrationWizardScreen: React.FC = () => {
     return SERVICE_LOCALITIES.filter(z => z.toLowerCase().includes(q));
   }, [localityQuery]);
 
+  const applyRadiusAtLocation = (locationX: number) => {
+    if (radiusTrackWidth <= 0) {
+      return;
+    }
+    const ratio = Math.max(0, Math.min(1, locationX / radiusTrackWidth));
+    const index = Math.round(ratio * (SERVICE_RADIUS_OPTIONS.length - 1));
+    updateField('serviceRadiusKm', SERVICE_RADIUS_OPTIONS[index]);
+  };
+
+  const radiusPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: event =>
+          applyRadiusAtLocation(event.nativeEvent.locationX),
+        onPanResponderMove: event =>
+          applyRadiusAtLocation(event.nativeEvent.locationX),
+      }),
+    [radiusTrackWidth],
+  );
+
   const completionPct = useMemo(
     () => computeProfileCompletion(draft),
     [draft],
@@ -608,6 +676,26 @@ export const RegistrationWizardScreen: React.FC = () => {
         setDocErrors(prev => ({
           ...prev,
           [docType]: `${title} exceeds the 5 MB file size limit.`,
+        }));
+        return;
+      }
+      const acceptedMimeTypes = [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/heic',
+        'application/pdf',
+      ];
+      const acceptedExtension =
+        /\.(jpe?g|png|webp|heic|pdf)$/i.test(picked.asset.fileName || '');
+      const mimeType = (picked.asset.mimeType || '').toLowerCase();
+      if (
+        !acceptedMimeTypes.includes(mimeType) &&
+        !acceptedExtension
+      ) {
+        setDocErrors(prev => ({
+          ...prev,
+          [docType]: 'Unsupported file format. Upload JPG, PNG, WEBP, HEIC or PDF.',
         }));
         return;
       }
@@ -732,6 +820,30 @@ export const RegistrationWizardScreen: React.FC = () => {
     }
   };
 
+  const resolveLocalDraftDoc = (
+    docType: BackendKycDocType,
+  ): DraftFileAsset | null => {
+    switch (docType) {
+      case 'profile_photo':
+        return (
+          draft.photoAsset ??
+          (draft.photoUri
+            ? { uri: draft.photoUri, fileName: 'Profile Photo', mimeType: 'image/jpeg' }
+            : null)
+        );
+      case 'police_verification':
+        return draft.kycFiles?.policeVerification ?? null;
+      case 'medical_fitness':
+        return draft.kycFiles?.medicalFitness ?? null;
+      case 'identity_proof':
+        return draft.kycFiles?.identityProof ?? null;
+      case 'address_proof':
+        return draft.kycFiles?.addressProof ?? null;
+      case 'experience_certificate':
+        return draft.kycFiles?.experienceCertificate ?? null;
+    }
+  };
+
   const hasAllRequiredServerDocs = Boolean(
     profile?.kycDocuments?.profilePhoto &&
       profile?.kycDocuments?.policeVerification &&
@@ -784,23 +896,33 @@ export const RegistrationWizardScreen: React.FC = () => {
         if (draft.fullName.trim().length < 2) {
           nextFieldErrs.fullName = 'Enter your full name.';
         }
+        const phoneDigits = (draft.phone || activePhone).replace(/\D/g, '');
+        const phoneText = (draft.phone || activePhone).trim();
+        if (
+          !(
+            phoneDigits.length === 10 ||
+            /^\+[1-9]\d{7,14}$/.test(phoneText)
+          )
+        ) {
+          nextFieldErrs.phone = 'Enter a 10-digit phone number or E.164 number.';
+        }
         const emailIssue = validateEmailFormat(draft.email || '');
-        if (hasDraftSession && emailIssue) {
+        if (emailIssue) {
           nextFieldErrs.email = emailIssue;
         }
-        if (hasDraftSession && !draft.dateOfBirth?.trim()) {
+        if (!draft.dateOfBirth?.trim()) {
           nextFieldErrs.dateOfBirth = 'Select your date of birth.';
         }
-        if (hasDraftSession && !draft.gender?.trim()) {
+        if (!draft.gender?.trim()) {
           nextFieldErrs.gender = 'Select gender (or Prefer not to say).';
         }
         if (!draft.city.trim()) {
           nextFieldErrs.city = 'Select your city.';
         }
-        if (hasDraftSession && !draft.locality?.trim()) {
+        if (!draft.locality?.trim()) {
           nextFieldErrs.locality = 'Enter your residential locality.';
         }
-        if (isNewRegistrationFlow && (!draft.address?.trim() || draft.address.trim().length < 4)) {
+        if (!draft.address?.trim() || draft.address.trim().length < 4) {
           nextFieldErrs.address = 'Enter your residential address.';
         }
         if (hasDraftSession && (!draft.pincode?.trim() || !/^\d{6}$/.test(draft.pincode.trim()))) {
@@ -809,9 +931,8 @@ export const RegistrationWizardScreen: React.FC = () => {
           nextFieldErrs.pincode = 'Enter a valid 6-digit PIN code.';
         }
         if (
-          hasDraftSession &&
-          (!draft.emergencyContactName?.trim() ||
-            draft.emergencyContactPhone?.replace(/\D/g, '').length! < 10)
+          !draft.emergencyContactName?.trim() ||
+          draft.emergencyContactPhone?.replace(/\D/g, '').length! < 10
         ) {
           nextFieldErrs.emergencyContact = 'Enter emergency contact name and 10-digit phone.';
         }
@@ -880,9 +1001,6 @@ export const RegistrationWizardScreen: React.FC = () => {
           if (!draft.kycFiles?.addressProof?.uri) {
             return 'Please attach your Address Proof document.';
           }
-          if (!draft.informationAccuracyAccepted || !draft.policeConsentAccepted) {
-            return 'Please confirm information accuracy and background verification consent.';
-          }
         }
         return null;
       default:
@@ -909,6 +1027,9 @@ export const RegistrationWizardScreen: React.FC = () => {
           fullName: draft.fullName.trim(),
           email: (draft.email || session?.user?.email || '').trim(),
           phone: normalizePhoneE164(activePhone),
+          ...(draft.alternatePhone?.trim()
+            ? { alternatePhone: draft.alternatePhone.trim() }
+            : {}),
           dateOfBirth:
             parseDobToIso(draft.dateOfBirth || '') || draft.dateOfBirth?.trim(),
           gender: draft.gender || 'Prefer not to say',
@@ -919,6 +1040,7 @@ export const RegistrationWizardScreen: React.FC = () => {
           },
           city: draft.city.trim(),
           locality: (draft.locality || draft.city).trim(),
+          ...(draft.address?.trim() ? { address: draft.address.trim() } : {}),
           pincode: draft.pincode!.trim(),
           ...(typeof resolvedLat === 'number' && typeof resolvedLng === 'number'
             ? { latitude: resolvedLat, longitude: resolvedLng }
@@ -928,6 +1050,10 @@ export const RegistrationWizardScreen: React.FC = () => {
       case 2:
         return {
           experienceYears: draft.experienceYears,
+          yearsOfExperience:
+            EXPERIENCE_DURATION_OPTIONS.find(
+              o => o.bucket === draft.experienceDuration,
+            )?.shortLabel || '1 – 2 years',
           previousExperience: draft.previousExperience?.trim() || '',
           qualifications:
             draft.qualifications && draft.qualifications.length > 0
@@ -937,6 +1063,8 @@ export const RegistrationWizardScreen: React.FC = () => {
       case 3:
         return {
           languages: draft.languages,
+          preferredLanguage:
+            draft.preferredLanguage || draft.languages[0] || 'English',
           availabilitySchedule: {
             days:
               draft.availabilityDays && draft.availabilityDays.length > 0
@@ -965,6 +1093,15 @@ export const RegistrationWizardScreen: React.FC = () => {
           ageGroups: (draft.ageGroups || ['infant', 'toddler']).map(a =>
             a.toLowerCase(),
           ),
+          ...(draft.preferredWorkType
+            ? { preferredWorkType: draft.preferredWorkType }
+            : {}),
+          ...(draft.workArrangements && draft.workArrangements.length > 0
+            ? { workArrangements: draft.workArrangements }
+            : {}),
+          ...(draft.pricingPreferences
+            ? { pricingPreferences: draft.pricingPreferences }
+            : {}),
         };
       }
       case 5:
@@ -990,6 +1127,9 @@ export const RegistrationWizardScreen: React.FC = () => {
     const issue = validateCurrentStep();
     if (issue) {
       setErrorText(issue);
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({ animated: true });
+      }, 60);
       return;
     }
 
@@ -1012,7 +1152,7 @@ export const RegistrationWizardScreen: React.FC = () => {
       }
     }
 
-    if (draft.currentStep < 7) {
+    if (draft.currentStep < TOTAL_STEPS) {
       updateField(
         'currentStep',
         (draft.currentStep + 1) as ProfileCreationStep,
@@ -1107,6 +1247,12 @@ export const RegistrationWizardScreen: React.FC = () => {
       return;
     }
     setErrorText(null);
+    if (!draft.informationAccuracyAccepted || !draft.policeConsentAccepted) {
+      setErrorText(
+        'Please confirm both information accuracy and police verification consent.',
+      );
+      return;
+    }
     if (hasDraftSession) {
       if (missingSubmissionRequirements.length > 0) {
         setErrorText(
@@ -1294,21 +1440,22 @@ export const RegistrationWizardScreen: React.FC = () => {
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={handleSaveForLater}
-          style={styles.saveLaterBtn}
-          disabled={submitting || stepSaving}
-          accessibilityRole="button"
-          testID="reg-save-later-top">
-          <Text style={styles.saveLaterText}>Save & continue later</Text>
-        </TouchableOpacity>
+        <View style={styles.topBrandBadge}>
+          <Image
+            source={require('../../assets/appuge-logo.jpg')}
+            style={styles.topBrandLogo}
+            resizeMode="contain"
+          />
+        </View>
+
+        <View style={styles.topBarSpacer} />
       </View>
 
       <View style={styles.progressHeader}>
-        <StepProgressBar
-          currentStep={draft.currentStep}
-          totalSteps={7}
-          stepTitle={STEP_LABELS[draft.currentStep]}
+        <ProgressIndicator
+          currentStep={Math.min(draft.currentStep, TOTAL_STEPS)}
+          totalSteps={TOTAL_STEPS}
+          stepTitle={STEP_LABELS[Math.min(draft.currentStep, TOTAL_STEPS)]}
         />
       </View>
 
@@ -1316,6 +1463,7 @@ export const RegistrationWizardScreen: React.FC = () => {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
+          ref={scrollViewRef}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
@@ -1324,7 +1472,10 @@ export const RegistrationWizardScreen: React.FC = () => {
             {/* STEP 1: PERSONAL PROFILE */}
             {draft.currentStep === 1 && (
               <>
-                <Text style={Typography.screenTitle}>Personal profile</Text>
+                <Text style={Typography.heroTitle}>Let's get to know you.</Text>
+                <Text style={Typography.body}>
+                  Start with the details that introduce you to the Appuge family.
+                </Text>
 
                 <View style={styles.photoCard}>
                   <View style={styles.avatarCircle}>
@@ -1454,7 +1605,7 @@ export const RegistrationWizardScreen: React.FC = () => {
                             color={Colors.forestDeep}
                           />
                         ) : (
-                          <Camera size={14} color={Colors.forestDeep} />
+                          <Camera size={16} color={Colors.inkInverse} />
                         )}
                         <Text style={styles.photoPillText}>
                           {draft.photoUri ? 'Change photo' : 'Add photo'}
@@ -1469,7 +1620,7 @@ export const RegistrationWizardScreen: React.FC = () => {
                           }}
                           accessibilityRole="button"
                           accessibilityLabel="Remove photo">
-                          <Trash2 size={14} color="#C42B43" />
+                          <Trash2 size={14} color={Colors.error} />
                           <Text style={styles.removePhotoText}>Remove</Text>
                         </TouchableOpacity>
                       ) : null}
@@ -1507,54 +1658,103 @@ export const RegistrationWizardScreen: React.FC = () => {
                   </Text>
                 </View>
 
+                <AtelierTextInput
+                  label="ALTERNATE PHONE (OPTIONAL)"
+                  value={draft.alternatePhone || ''}
+                  onChangeText={t =>
+                    updateField('alternatePhone', t.replace(/\D/g, '').slice(0, 10))
+                  }
+                  placeholder="Optional family contact"
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  testID="reg-alternate-phone"
+                />
+
                 <View style={styles.fieldGroup}>
                   <Text style={Typography.label}>DATE OF BIRTH *</Text>
                   <TouchableOpacity
-                    style={styles.readonlyField}
+                    style={[
+                      styles.dobFieldCard,
+                      Boolean(fieldErrors.dateOfBirth) && {
+                        borderColor: Colors.error,
+                      },
+                    ]}
                     onPress={() => setDobPickerOpen(true)}
+                    activeOpacity={0.82}
                     accessibilityRole="button"
                     testID="reg-dob-btn">
-                    <Text style={Typography.bodyStrong}>
-                      {draft.dateOfBirth
-                        ? formatDateDDMMYYYY(draft.dateOfBirth)
-                        : 'Tap to select Date of Birth'}
-                    </Text>
+                    <View style={styles.dobIconCircle}>
+                      <Calendar size={18} color={Colors.forestDeep} />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        style={
+                          draft.dateOfBirth
+                            ? Typography.bodyStrong
+                            : [Typography.body, { color: Colors.inkMuted }]
+                        }>
+                        {draft.dateOfBirth
+                          ? formatDateDDMMYYYY(draft.dateOfBirth)
+                          : 'Select DD/MM/YYYY'}
+                      </Text>
+                      <Text style={Typography.caption}>
+                        {draft.dateOfBirth &&
+                        calculateAgeFromDob(
+                          formatDateDDMMYYYY(draft.dateOfBirth),
+                        ) !== null
+                          ? `Age ${calculateAgeFromDob(
+                              formatDateDDMMYYYY(draft.dateOfBirth),
+                            )} years`
+                          : 'Must be 18–65 years'}
+                      </Text>
+                    </View>
+                    {draft.dateOfBirth ? (
+                      <TouchableOpacity
+                        onPress={() => updateField('dateOfBirth', '')}
+                        hitSlop={10}
+                        style={styles.dobClearBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear date of birth">
+                        <X size={15} color={Colors.inkSecondary} />
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.editSectionLink}>Select</Text>
+                    )}
                   </TouchableOpacity>
                   {fieldErrors.dateOfBirth ? (
                     <Text style={styles.fieldErrorText}>{fieldErrors.dateOfBirth}</Text>
                   ) : null}
                 </View>
 
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>GENDER *</Text>
-                  <View style={styles.chipWrap}>
-                    {GENDER_OPTIONS.map(option => (
-                      <SelectionChip
-                        key={option}
-                        label={option}
-                        selected={draft.gender === option}
-                        onPress={() => updateField('gender', option)}
-                      />
-                    ))}
-                  </View>
-                  {fieldErrors.gender ? (
-                    <Text style={styles.fieldErrorText}>{fieldErrors.gender}</Text>
-                  ) : null}
-                </View>
+                <InlineDropdown
+                  label="GENDER *"
+                  placeholder="Select gender"
+                  options={GENDER_OPTIONS.map(g => ({ value: g, label: g }))}
+                  selectedValue={draft.gender || null}
+                  expanded={activeSheet === 'gender'}
+                  onToggle={() =>
+                    setActiveSheet(p => (p === 'gender' ? null : 'gender'))
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onSelect={val => updateField('gender', val)}
+                  error={fieldErrors.gender}
+                  testID="reg-gender-dropdown"
+                />
 
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>CITY *</Text>
-                  <View style={styles.chipWrap}>
-                    {PARTNER_CITIES.map(city => (
-                      <SelectionChip
-                        key={city}
-                        label={city}
-                        selected={draft.city === city}
-                        onPress={() => updateField('city', city)}
-                      />
-                    ))}
-                  </View>
-                </View>
+                <InlineDropdown
+                  label="CITY *"
+                  placeholder="Select city"
+                  searchable
+                  options={PARTNER_CITIES.map(c => ({ value: c, label: c }))}
+                  selectedValue={draft.city}
+                  expanded={activeSheet === 'city'}
+                  onToggle={() =>
+                    setActiveSheet(p => (p === 'city' ? null : 'city'))
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onSelect={val => updateField('city', val)}
+                  testID="reg-city-dropdown"
+                />
 
                 <AtelierTextInput
                   label="LOCALITY / NEIGHBOURHOOD *"
@@ -1648,58 +1848,49 @@ export const RegistrationWizardScreen: React.FC = () => {
                     testID="reg-eligibility-switch"
                   />
                 </View>
-                <View style={{ marginTop: Spacing.lg, gap: Spacing.xs }}>
-                  <Text style={Typography.label}>ADDITIONAL SERVICES (OPTIONAL)</Text>
-                  <Text style={Typography.sectionTitle}>Would you like to earn extra?</Text>
-                  <Text style={Typography.body}>
-                    Select other services you are comfortable providing to families. These are optional and can help you earn additional income.
-                  </Text>
-                  <AdditionalServicesSelector
-                    value={additionalServices}
-                    onChange={setAdditionalServices}
-                  />
-                </View>
               </>
             )}
 
-            {/* STEP 2: EXPERIENCE */}
+            {/* STEP 2: YOUR CARE EXPERIENCE */}
             {draft.currentStep === 2 && (
               <>
-                <Text style={Typography.screenTitle}>Your care experience</Text>
+                <Text style={Typography.heroTitle}>Your experience matters.</Text>
+                <Text style={Typography.body}>
+                  Tell us about your childcare experience and the skills you bring.
+                </Text>
 
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>YEARS OF EXPERIENCE</Text>
-                  <View style={styles.durationRow}>
-                    {EXPERIENCE_DURATION_OPTIONS.map(opt => {
-                      const active = draft.experienceDuration === opt.bucket;
-                      return (
-                        <TouchableOpacity
-                          key={opt.bucket}
-                          style={[
-                            styles.durationPill,
-                            active && styles.durationPillActive,
-                          ]}
-                          onPress={() => {
-                            updateField('experienceDuration', opt.bucket);
-                            updateField('experienceYears', opt.yearsValue);
-                          }}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: active }}>
-                          <Text
-                            style={[
-                              styles.durationText,
-                              active && styles.durationTextActive,
-                            ]}>
-                            {opt.shortLabel}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
+                <InlineDropdown
+                  label="YEARS OF EXPERIENCE *"
+                  placeholder="Select years of experience"
+                  options={EXPERIENCE_DURATION_OPTIONS.map(o => ({
+                    value: o.bucket,
+                    label: o.shortLabel,
+                  }))}
+                  selectedValue={draft.experienceDuration}
+                  expanded={activeSheet === 'experience'}
+                  onToggle={() =>
+                    setActiveSheet(p =>
+                      p === 'experience' ? null : 'experience',
+                    )
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onSelect={val => {
+                    const matched = EXPERIENCE_DURATION_OPTIONS.find(
+                      o => o.bucket === val,
+                    );
+                    updateField(
+                      'experienceDuration',
+                      val as typeof draft.experienceDuration,
+                    );
+                    if (matched) {
+                      updateField('experienceYears', matched.yearsValue);
+                    }
+                  }}
+                  testID="reg-experience-dropdown"
+                />
 
                 <AtelierTextInput
-                  label="PREVIOUS EXPERIENCE *"
+                  label="PREVIOUS CHILDCARE EXPERIENCE *"
                   value={draft.previousExperience || ''}
                   onChangeText={t => updateField('previousExperience', t)}
                   placeholder="Describe your infant, newborn, or postnatal childcare work..."
@@ -1708,246 +1899,406 @@ export const RegistrationWizardScreen: React.FC = () => {
                   testID="reg-prev-exp"
                 />
 
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>QUALIFICATIONS & CARE SKILLS *</Text>
-                  <View style={styles.chipWrap}>
-                    {Array.from(
-                      new Set([
-                        'First aid',
-                        'CPR certified',
-                        ...EXPERIENCE_SKILL_OPTIONS,
-                      ]),
-                    ).map(qual => (
-                      <SelectionChip
-                        key={qual}
-                        label={qual}
-                        selected={
-                          (draft.qualifications || []).includes(qual) ||
-                          draft.skills.includes(qual as NannyExperienceSkill)
-                        }
-                        onPress={() => toggleQualification(qual)}
-                      />
-                    ))}
-                  </View>
-                </View>
-                <View style={{ marginTop: Spacing.lg, gap: Spacing.xs }}>
-                  <Text style={Typography.label}>ADDITIONAL SERVICES (OPTIONAL)</Text>
-                  <Text style={Typography.sectionTitle}>Would you like to earn extra?</Text>
-                  <Text style={Typography.body}>
-                    Select other services you are comfortable providing to families. These are optional and can help you earn additional income.
-                  </Text>
-                  <AdditionalServicesSelector
-                    value={additionalServices}
-                    onChange={setAdditionalServices}
-                  />
-                </View>
+                <InlineDropdown
+                  label="QUALIFICATIONS & CARE SKILLS *"
+                  multiple
+                  searchable
+                  placeholder="Select qualifications & skills"
+                  options={Array.from(
+                    new Set([
+                      'First aid',
+                      'CPR certified',
+                      ...EXPERIENCE_SKILL_OPTIONS,
+                    ]),
+                  ).map(q => ({ value: q, label: q }))}
+                  selectedValues={
+                    draft.qualifications && draft.qualifications.length > 0
+                      ? draft.qualifications
+                      : draft.skills
+                  }
+                  expanded={activeSheet === 'skills'}
+                  onToggle={() =>
+                    setActiveSheet(p => (p === 'skills' ? null : 'skills'))
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onChangeValues={vals => {
+                    updateField('qualifications', vals);
+                    updateField('skills', vals as NannyExperienceSkill[]);
+                  }}
+                  testID="reg-skills-multiselect"
+                />
               </>
             )}
 
             {/* STEP 3: LANGUAGES & AVAILABILITY SCHEDULE */}
             {draft.currentStep === 3 && (
-              <>
-                <Text style={Typography.screenTitle}>
-                  Languages & availability
-                </Text>
-                <Text style={Typography.body}>
-                  Helps match you with comfortable households and daytime/night shifts.
-                </Text>
-
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>LANGUAGES YOU SPEAK *</Text>
-                  <View style={styles.chipWrap}>
-                    {PARTNER_LANGUAGES.map(lang => (
-                      <SelectionChip
-                        key={lang}
-                        label={lang}
-                        selected={draft.languages.includes(lang)}
-                        onPress={() => toggleLanguage(lang)}
-                      />
-                    ))}
-                  </View>
-                </View>
-
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>AVAILABLE DAYS *</Text>
-                  <View style={styles.chipWrap}>
-                    {WEEKDAY_OPTIONS.map(day => (
-                      <SelectionChip
-                        key={day.id}
-                        label={day.label}
-                        selected={(draft.availabilityDays || []).includes(day.id)}
-                        onPress={() => toggleAvailabilityDay(day.id)}
-                      />
-                    ))}
-                  </View>
-                </View>
-
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>PREFERRED SHIFT TIMINGS</Text>
-                  <View style={styles.chipWrap}>
-                    {TIMING_PRESETS.map(slot => {
-                      const active = (draft.availabilityTimings || []).includes(slot);
-                      return (
-                        <SelectionChip
-                          key={slot}
-                          label={slot}
-                          selected={active}
-                          onPress={() => {
-                            const curr = draft.availabilityTimings || [];
-                            updateField(
-                              'availabilityTimings',
-                              active
-                                ? curr.filter(t => t !== slot)
-                                : [...curr, slot],
-                            );
-                          }}
-                        />
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <AtelierTextInput
-                  label="AVAILABILITY SUMMARY"
-                  value={draft.availabilitySummary || ''}
-                  onChangeText={t => updateField('availabilitySummary', t)}
-                  placeholder="e.g. Weekdays, daytime"
-                  maxLength={120}
-                  testID="reg-avail-summary"
-                />
-                <View style={{ marginTop: Spacing.lg, gap: Spacing.xs }}>
-                  <Text style={Typography.label}>ADDITIONAL SERVICES (OPTIONAL)</Text>
-                  <Text style={Typography.sectionTitle}>Would you like to earn extra?</Text>
-                  <Text style={Typography.body}>
-                    Select other services you are comfortable providing to families. These are optional and can help you earn additional income.
-                  </Text>
-                  <AdditionalServicesSelector
-                    value={additionalServices}
-                    onChange={setAdditionalServices}
-                  />
-                </View>
-              </>
+              <Step3LanguagesAvailabilityView
+                languages={draft.languages}
+                availabilityDays={draft.availabilityDays || []}
+                availabilityTimings={draft.availabilityTimings || []}
+                availabilitySummary={draft.availabilitySummary || ''}
+                onToggleLanguage={lang => toggleLanguage(lang)}
+                onToggleDay={dayId => {
+                  const curr = draft.availabilityDays || [];
+                  const nextDays = curr.includes(dayId)
+                    ? curr.filter(d => d !== dayId)
+                    : [...curr, dayId];
+                  updateField('availabilityDays', nextDays);
+                  updateField(
+                    'availabilitySummary',
+                    buildAutoAvailabilitySummary(
+                      nextDays,
+                      draft.availabilityTimings || [],
+                    ),
+                  );
+                }}
+                onOpenTimePicker={() => setTimeRangeOpen(true)}
+                onClearLanguages={() => updateField('languages', [])}
+                onClearDays={() => {
+                  updateField('availabilityDays', []);
+                  updateField('availabilitySummary', buildAutoAvailabilitySummary([], draft.availabilityTimings || []));
+                }}
+              />
             )}
 
             {/* STEP 4: PREFERRED CARE */}
             {draft.currentStep === 4 && (
               <>
-                <Text style={Typography.screenTitle}>Preferred care</Text>
+                <Text style={Typography.heroTitle}>Your preferred care services.</Text>
                 <Text style={Typography.body}>
-                  Choose the age groups and schedules you enjoy most.
+                  Select the care types, age groups, and work arrangements you prefer.
                 </Text>
 
                 <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>CARE TYPES (SUPPORTED BY APPUGE) *</Text>
+                  <Text style={Typography.label}>CHOOSE CARE TYPES</Text>
                   <View style={styles.tileGrid}>
-                    {CANONICAL_CARE_TYPES.map(opt => (
+                    {CANONICAL_CARE_TYPES.map(care => (
                       <SelectionTile
-                        key={opt.id}
-                        label={opt.label}
-                        sublabel={opt.desc}
-                        selected={(draft.careTypes || []).includes(opt.id)}
-                        onPress={() => toggleCanonicalCareType(opt.id)}
-                        icon={
-                          opt.id === 'newborn' ? (
-                            <Baby size={18} color={Colors.terracotta} />
-                          ) : opt.id === 'mother_postnatal' ? (
-                            <HeartHandshake size={18} color={Colors.sageDeep} />
-                          ) : (
-                            <Star size={18} color={Colors.goldDeep} />
-                          )
-                        }
+                        key={care.id}
+                        label={care.label}
+                        sublabel={care.desc}
+                        selected={(draft.careTypes || []).includes(care.id)}
+                        onPress={() => toggleCanonicalCareType(care.id)}
+                        icon={<Baby size={18} color={(draft.careTypes || []).includes(care.id) ? Colors.inkInverse : Colors.forestDeep} />}
                         style={styles.tileHalf}
                       />
                     ))}
                   </View>
                 </View>
 
-                <View style={[styles.fieldGroup, { marginTop: Spacing.xs }]}>
-                  <Text style={Typography.label}>WORK PREFERENCE STYLES</Text>
+                <InlineDropdown
+                  label="CARE TYPES (SUPPORTED BY APPUGE) *"
+                  multiple
+                  placeholder="Select care types"
+                  options={CANONICAL_CARE_TYPES.map(c => ({
+                    value: c.id,
+                    label: c.label,
+                    subtitle: c.desc,
+                  }))}
+                  selectedValues={draft.careTypes || []}
+                  expanded={activeSheet === 'careTypes'}
+                  onToggle={() =>
+                    setActiveSheet(p =>
+                      p === 'careTypes' ? null : 'careTypes',
+                    )
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onChangeValues={vals => updateField('careTypes', vals)}
+                  testID="reg-caretypes-multiselect"
+                />
+
+                <View style={styles.fieldGroup}>
+                  <Text style={Typography.label}>CHOOSE AGE GROUPS</Text>
                   <View style={styles.tileGrid}>
-                    {PREFERRED_CARE_OPTIONS.map(opt => (
+                    {CANONICAL_AGE_GROUPS.map(age => (
                       <SelectionTile
-                        key={opt.id}
-                        label={opt.id}
-                        sublabel={opt.group}
-                        selected={draft.preferredCare.includes(opt.id)}
-                        onPress={() => toggleCareType(opt.id)}
-                        icon={CARE_TILE_ICONS[opt.id]}
+                        key={age.id}
+                        label={age.label}
+                        selected={(draft.ageGroups || []).includes(age.id)}
+                        onPress={() => toggleAgeGroup(age.id)}
+                        icon={<Baby size={18} color={(draft.ageGroups || []).includes(age.id) ? Colors.inkInverse : Colors.forestDeep} />}
                         style={styles.tileHalf}
                       />
                     ))}
                   </View>
                 </View>
 
-                <View style={[styles.fieldGroup, { marginTop: Spacing.sm }]}>
-                  <Text style={Typography.label}>AGE GROUPS SUPPORTED</Text>
+                <InlineDropdown
+                  label="AGE GROUPS SUPPORTED *"
+                  multiple
+                  placeholder="Select age groups"
+                  options={CANONICAL_AGE_GROUPS.map(a => ({
+                    value: a.id,
+                    label: a.label,
+                  }))}
+                  selectedValues={draft.ageGroups || []}
+                  expanded={activeSheet === 'ageGroups'}
+                  onToggle={() =>
+                    setActiveSheet(p =>
+                      p === 'ageGroups' ? null : 'ageGroups',
+                    )
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onChangeValues={vals => updateField('ageGroups', vals)}
+                  testID="reg-agegroups-multiselect"
+                />
+
+                <View style={styles.fieldGroup}>
+                  <Text style={Typography.label}>PREFERRED WORK TYPE</Text>
                   <View style={styles.chipWrap}>
-                    {CANONICAL_AGE_GROUPS.map(ag => (
+                    {WORK_TYPE_OPTIONS.map(wt => (
                       <SelectionChip
-                        key={ag.id}
-                        label={ag.label}
-                        selected={(draft.ageGroups || []).includes(ag.id)}
-                        onPress={() => toggleAgeGroup(ag.id)}
+                        key={wt}
+                        label={wt}
+                        selected={draft.preferredWorkType === wt}
+                        onPress={() => updateField('preferredWorkType', wt)}
                       />
                     ))}
                   </View>
                 </View>
-                <View style={{ marginTop: Spacing.lg, gap: Spacing.xs }}>
-                  <Text style={Typography.label}>ADDITIONAL SERVICES (OPTIONAL)</Text>
-                  <Text style={Typography.sectionTitle}>Would you like to earn extra?</Text>
-                  <Text style={Typography.body}>
-                    Select other services you are comfortable providing to families. These are optional and can help you earn additional income.
-                  </Text>
-                  <AdditionalServicesSelector
-                    value={additionalServices}
-                    onChange={setAdditionalServices}
-                  />
+
+                <View style={styles.fieldGroup}>
+                  <View style={styles.arrangementHeaderRow}>
+                    <Text style={Typography.label}>WORK ARRANGEMENTS YOU CAN ACCEPT</Text>
+                    {(draft.workArrangements || []).length > 0 ? (
+                      <Text style={Typography.captionStrong}>
+                        {(draft.workArrangements || []).length} selected
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.arrangementList}>
+                    {WORK_ARRANGEMENT_OPTIONS.map(opt => {
+                      const selected = (draft.workArrangements || []).includes(opt.id);
+                      const iconColor = selected
+                        ? Colors.inkInverse
+                        : Colors.forestDeep;
+                      const iconNode =
+                        opt.id === 'part_time_hourly' ? (
+                          <Clock size={18} color={iconColor} />
+                        ) : opt.id === 'full_time_day' ? (
+                          <Sun size={18} color={iconColor} />
+                        ) : opt.id === 'night_overnight' ? (
+                          <Moon size={18} color={iconColor} />
+                        ) : (
+                          <Home size={18} color={iconColor} />
+                        );
+                      return (
+                        <TouchableOpacity
+                          key={opt.id}
+                          style={[
+                            styles.arrangementCard,
+                            selected && styles.arrangementCardSelected,
+                          ]}
+                          activeOpacity={0.82}
+                          onPress={() => {
+                            const curr = draft.workArrangements || [];
+                            const next = curr.includes(opt.id)
+                              ? curr.filter(item => item !== opt.id)
+                              : [...curr, opt.id];
+                            updateField('workArrangements', next);
+                          }}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: selected }}>
+                          <View
+                            style={[
+                              styles.arrangementIconCircle,
+                              selected && styles.arrangementIconCircleSelected,
+                            ]}>
+                            {iconNode}
+                          </View>
+                          <View style={styles.arrangementCopy}>
+                            <Text
+                              style={[
+                                Typography.bodyStrong,
+                                selected && { color: Colors.forestDeep },
+                              ]}>
+                              {opt.label}
+                            </Text>
+                            <Text style={Typography.caption}>{opt.desc}</Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.arrangementCheck,
+                              selected && styles.arrangementCheckSelected,
+                            ]}>
+                            {selected ? (
+                              <Check
+                                size={13}
+                                color={Colors.inkInverse}
+                                strokeWidth={2.6}
+                              />
+                            ) : null}
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
+
+                {(draft.workArrangements || []).length > 0 ? (
+                  <View style={styles.fieldGroup}>
+                    <Text style={Typography.label}>EXPECTED PRICES (OPTIONAL)</Text>
+                    {(draft.workArrangements || []).includes('part_time_hourly') ? (
+                      <AtelierTextInput
+                        label="HOURLY RATE (₹/HR)"
+                        value={
+                          draft.pricingPreferences?.hourlyRate !== undefined
+                            ? String(draft.pricingPreferences.hourlyRate)
+                            : ''
+                        }
+                        onChangeText={t =>
+                          updateField('pricingPreferences', {
+                            ...(draft.pricingPreferences || {}),
+                            hourlyRate: Number(t.replace(/\D/g, '')) || undefined,
+                          })
+                        }
+                        placeholder="e.g. 250"
+                        keyboardType="number-pad"
+                      />
+                    ) : null}
+                    {(draft.workArrangements || []).includes('full_time_day') ? (
+                      <AtelierTextInput
+                        label="DAY-SHIFT MONTHLY SALARY (₹/MONTH)"
+                        value={
+                          draft.pricingPreferences?.dayShiftMonthlySalary !== undefined
+                            ? String(draft.pricingPreferences.dayShiftMonthlySalary)
+                            : ''
+                        }
+                        onChangeText={t =>
+                          updateField('pricingPreferences', {
+                            ...(draft.pricingPreferences || {}),
+                            dayShiftMonthlySalary:
+                              Number(t.replace(/\D/g, '')) || undefined,
+                          })
+                        }
+                        placeholder="e.g. 18000"
+                        keyboardType="number-pad"
+                      />
+                    ) : null}
+                    {(draft.workArrangements || []).includes('night_overnight') ? (
+                      <AtelierTextInput
+                        label="NIGHT-SHIFT RATE (₹/NIGHT)"
+                        value={
+                          draft.pricingPreferences?.nightShiftRate !== undefined
+                            ? String(draft.pricingPreferences.nightShiftRate)
+                            : ''
+                        }
+                        onChangeText={t =>
+                          updateField('pricingPreferences', {
+                            ...(draft.pricingPreferences || {}),
+                            nightShiftRate:
+                              Number(t.replace(/\D/g, '')) || undefined,
+                          })
+                        }
+                        placeholder="e.g. 900"
+                        keyboardType="number-pad"
+                      />
+                    ) : null}
+                    {(draft.workArrangements || []).includes('live_in') ? (
+                      <AtelierTextInput
+                        label="LIVE-IN MONTHLY SALARY (₹/MONTH)"
+                        value={
+                          draft.pricingPreferences?.liveInMonthlySalary !== undefined
+                            ? String(draft.pricingPreferences.liveInMonthlySalary)
+                            : ''
+                        }
+                        onChangeText={t =>
+                          updateField('pricingPreferences', {
+                            ...(draft.pricingPreferences || {}),
+                            liveInMonthlySalary:
+                              Number(t.replace(/\D/g, '')) || undefined,
+                          })
+                        }
+                        placeholder="e.g. 22000"
+                        keyboardType="number-pad"
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
               </>
             )}
 
             {/* STEP 5: SERVICE LOCATIONS */}
             {draft.currentStep === 5 && (
               <>
-                <Text style={Typography.screenTitle}>Service locations</Text>
-                <AtelierSearchBar
-                  value={localityQuery}
-                  onChangeText={setLocalityQuery}
+                <Text style={Typography.heroTitle}>Where would you like to work?</Text>
+                <Text style={Typography.body}>
+                  Choose your service neighbourhoods, travel radius, and share your care story.
+                </Text>
+
+                <InlineDropdown
+                  label={`SERVICE NEIGHBOURHOODS IN ${draft.city.toUpperCase()} *`}
+                  multiple
+                  searchable
                   placeholder={`Search neighbourhoods in ${draft.city}...`}
+                  options={SERVICE_LOCALITIES.map(area => ({
+                    value: area,
+                    label: area,
+                  }))}
+                  selectedValues={draft.serviceAreas}
+                  expanded={activeSheet === 'serviceAreas'}
+                  onToggle={() =>
+                    setActiveSheet(p =>
+                      p === 'serviceAreas' ? null : 'serviceAreas',
+                    )
+                  }
+                  onClose={() => setActiveSheet(null)}
+                  onChangeValues={vals => updateField('serviceAreas', vals)}
+                  testID="reg-service-areas-multiselect"
                 />
 
-                <View style={styles.chipWrap}>
-                  {filteredLocalities.map(area => (
-                    <SelectionChip
-                      key={area}
-                      label={area}
-                      selected={draft.serviceAreas.includes(area)}
-                      onPress={() => toggleLocality(area)}
-                      icon={
-                        <MapPin
-                          size={13}
-                          color={
-                            draft.serviceAreas.includes(area)
-                              ? Colors.inkInverse
-                              : Colors.sageDeep
-                          }
-                        />
-                      }
-                    />
-                  ))}
-                </View>
-
-                <View style={styles.fieldGroup}>
-                  <Text style={Typography.label}>SERVICE RADIUS (KM)</Text>
-                  <View style={styles.chipWrap}>
-                    {[5, 10, 15, 20, 25].map(km => (
-                      <SelectionChip
-                        key={km}
-                        label={`${km} km`}
-                        selected={(draft.serviceRadiusKm ?? 15) === km}
-                        onPress={() => updateField('serviceRadiusKm', km)}
-                      />
-                    ))}
+                <View style={styles.fieldGroup} testID="reg-radius-slider">
+                  <View style={styles.radiusHeaderRow}>
+                    <Text style={Typography.label}>SERVICE RADIUS</Text>
+                    <View style={styles.radiusValuePill}>
+                      <MapPin size={14} color={Colors.inkInverse} />
+                      <Text style={styles.radiusValueText}>
+                        {draft.serviceRadiusKm ?? 15} km
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    style={styles.radiusTrackArea}
+                    onLayout={event => setRadiusTrackWidth(event.nativeEvent.layout.width)}
+                    {...radiusPanResponder.panHandlers}
+                    accessibilityRole="adjustable"
+                    accessibilityValue={{
+                      min: 5,
+                      max: 50,
+                      now: draft.serviceRadiusKm ?? 15,
+                    }}>
+                    <View style={styles.radiusTrack}>
+                      {SERVICE_RADIUS_OPTIONS.map((km, index) => (
+                        <View
+                          key={km}
+                          style={[
+                            styles.radiusTick,
+                            km <= (draft.serviceRadiusKm ?? 15) && styles.radiusTickActive,
+                          ]}
+                        >
+                          {index === 0 ||
+                          index === SERVICE_RADIUS_OPTIONS.length - 1 ||
+                          km === (draft.serviceRadiusKm ?? 15) ? (
+                            <Text style={styles.radiusTickLabel}>{km}</Text>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                    <View
+                      style={[
+                        styles.radiusThumb,
+                        {
+                          left: `${
+                            (SERVICE_RADIUS_OPTIONS.indexOf(
+                              (draft.serviceRadiusKm ?? 15) as (typeof SERVICE_RADIUS_OPTIONS)[number],
+                            ) /
+                              (SERVICE_RADIUS_OPTIONS.length - 1)) *
+                              100
+                          }%`,
+                        },
+                      ]}>
+                      <View style={styles.radiusThumbInner} />
+                    </View>
                   </View>
                 </View>
 
@@ -1968,7 +2319,7 @@ export const RegistrationWizardScreen: React.FC = () => {
                       Approval & Document Review Alerts
                     </Text>
                     <Text style={Typography.caption}>
-                      Allow notifications so you know immediately when Super Admin reviews your application or requests a clearer document.
+                      Allow notifications so you know immediately when Super Admin reviews your application.
                     </Text>
                     {pushStatusMsg ? (
                       <Text style={[Typography.captionStrong, { color: Colors.forestDeep }]}>
@@ -1990,139 +2341,144 @@ export const RegistrationWizardScreen: React.FC = () => {
                     testID="reg-enable-push-btn"
                   />
                 </View>
-                <View style={{ marginTop: Spacing.lg, gap: Spacing.xs }}>
-                  <Text style={Typography.label}>ADDITIONAL SERVICES (OPTIONAL)</Text>
-                  <Text style={Typography.sectionTitle}>Would you like to earn extra?</Text>
-                  <Text style={Typography.body}>
-                    Select other services you are comfortable providing to families. These are optional and can help you earn additional income.
-                  </Text>
-                  <AdditionalServicesSelector
-                    value={additionalServices}
-                    onChange={setAdditionalServices}
-                  />
-                </View>
               </>
             )}
 
-            {/* STEP 6: KYC DOCUMENTS (IMMEDIATE PER-DOCUMENT UPLOAD) */}
+            {/* STEP 6: VERIFICATION DOCUMENTS */}
             {draft.currentStep === 6 && (
               <>
-                <Text style={Typography.screenTitle}>Verification documents</Text>
+                <Text style={Typography.heroTitle}>Let's verify your profile.</Text>
                 <Text style={Typography.body}>
-                  Upload each document one at a time as a clear photo or PDF (max 5 MB per file). Each file saves directly to the server and displays its server status below.
+                  Upload clear photos or PDFs (max 5 MB per file) so families can trust your verified profile.
                 </Text>
 
                 {(
                   [
                     {
                       docType: 'profile_photo' as BackendKycDocType,
-                      title: 'Profile Photo *',
+                      title: 'Profile Photo',
                       required: true,
                     },
                     {
                       docType: 'police_verification' as BackendKycDocType,
-                      title: 'Police Verification Certificate *',
+                      title: 'Police Verification Certificate',
                       required: true,
                     },
                     {
                       docType: 'medical_fitness' as BackendKycDocType,
-                      title: 'Medical Fitness Certificate *',
+                      title: 'Medical Fitness Certificate',
                       required: true,
                     },
                     {
                       docType: 'identity_proof' as BackendKycDocType,
-                      title: 'Identity Proof (Aadhaar / Voter ID) *',
+                      title: 'Identity Proof (Aadhaar / Voter ID)',
                       required: true,
                     },
                     {
                       docType: 'address_proof' as BackendKycDocType,
-                      title: 'Address Proof *',
+                      title: 'Address Proof',
                       required: true,
                     },
                     {
                       docType: 'experience_certificate' as BackendKycDocType,
-                      title: 'Experience Certificate (Optional)',
+                      title: 'Experience Certificate',
                       required: false,
                     },
                   ] as const
                 ).map(item => {
                   const serverDoc = resolveServerDoc(item.docType);
+                  const localDoc = !hasDraftSession
+                    ? resolveLocalDraftDoc(item.docType)
+                    : null;
                   const busyDoc = Boolean(uploadingDocs[item.docType]);
                   const pct = uploadProgress[item.docType] ?? 0;
                   const errMsg = docErrors[item.docType];
                   const failedAsset = failedDocAssets[item.docType];
-                  const uploadedId = serverDoc?.documentId || serverDoc?.id;
+                  const docStatus = busyDoc
+                    ? 'uploading'
+                    : errMsg
+                      ? 'failed'
+                      : serverDoc || localDoc
+                        ? 'uploaded'
+                        : 'idle';
+
                   return (
-                    <View key={item.docType} style={styles.docSlotBox}>
-                      <UploadSlotCard
-                        sideLabel={item.title}
-                        uploaded={Boolean(serverDoc || (!hasDraftSession && item.docType === 'profile_photo' && draft.photoUri))}
-                        previewText={
-                          busyDoc
-                            ? `Uploading (${pct}%)...`
-                            : serverDoc
-                              ? `${serverDoc.name || serverDoc.fileName || item.title} · ID: ${uploadedId || 'saved'}`
-                              : 'Tap to upload (max 5 MB)'
+                    <View key={item.docType} style={{ gap: Spacing.xs }}>
+                      <DocumentUploadCard
+                        title={item.title}
+                        required={item.required}
+                        fileName={
+                          serverDoc?.name ||
+                          serverDoc?.fileName ||
+                          localDoc?.fileName ||
+                          null
                         }
-                        onPress={() => {
+                        fileSizeBytes={localDoc?.fileSize ?? null}
+                        progressPct={pct}
+                        status={docStatus}
+                        statusLabel={serverDoc?.reviewStatus || (localDoc ? 'Attached' : undefined)}
+                        errorMessage={errMsg}
+                        onUpload={() => {
                           if (!busyDoc) {
                             void handlePickAndUploadLiveDoc(item.docType, item.title);
                           }
                         }}
-                      />
-                      {busyDoc ? (
-                        <ProgressBar
-                          progressPct={pct}
-                          tintColor={Colors.forestDeep}
-                          height={5}
-                        />
-                      ) : null}
-                      {serverDoc ? (
-                        <View style={{ gap: 4 }}>
-                          <Text style={Typography.captionStrong}>
-                            Status: {serverDoc.reviewStatus || 'PENDING'}
-                            {serverDoc.uploadedAt
-                              ? ` · Uploaded ${formatDateDDMMYYYY(serverDoc.uploadedAt) || serverDoc.uploadedAt}`
-                              : ''}
-                          </Text>
-                          {serverDoc.reviewNote ? (
-                            <Text style={styles.fieldErrorText}>
-                              Reviewer note: {serverDoc.reviewNote}
-                            </Text>
-                          ) : null}
-                          <ProtectedDocumentPreview
-                            label={item.title}
-                            record={serverDoc}
-                            accessToken={session?.accessToken}
-                            cacheVersion={profile?.updatedAt || serverDoc.uploadedAt}
-                            replacing={busyDoc}
-                            onReplace={() => {
-                              if (!busyDoc) {
-                                void handlePickAndUploadLiveDoc(item.docType, item.title);
+                        onReplace={() => {
+                          if (!busyDoc) {
+                            void handlePickAndUploadLiveDoc(item.docType, item.title);
+                          }
+                        }}
+                        onRemove={
+                          !hasDraftSession && localDoc
+                            ? () => {
+                                if (item.docType === 'profile_photo') {
+                                  updateField('photoUri', undefined);
+                                  updateField('photoAsset', undefined);
+                                } else {
+                                  const keyMap: Record<string, keyof NonNullable<PartnerRegistrationDraft['kycFiles']>> = {
+                                    police_verification: 'policeVerification',
+                                    medical_fitness: 'medicalFitness',
+                                    identity_proof: 'identityProof',
+                                    address_proof: 'addressProof',
+                                    experience_certificate: 'experienceCertificate',
+                                  };
+                                  const k = keyMap[item.docType];
+                                  if (k) {
+                                    updateField('kycFiles', {
+                                      ...(draft.kycFiles || {}),
+                                      [k]: undefined,
+                                    });
+                                  }
+                                }
                               }
-                            }}
-                          />
-                        </View>
-                      ) : null}
-                      {errMsg ? (
-                        <View style={{ gap: 6 }}>
-                          <Text style={styles.fieldErrorText}>{errMsg}</Text>
-                          {failedAsset ? (
-                            <AtelierButton
-                              label="Retry Upload"
-                              variant="secondary"
-                              onPress={() => {
+                            : undefined
+                        }
+                        onRetry={
+                          failedAsset
+                            ? () => {
                                 void handlePickAndUploadLiveDoc(
                                   item.docType,
                                   item.title,
                                   failedAsset,
                                 );
-                              }}
-                              loading={busyDoc}
-                              testID={`retry-upload-${item.docType}`}
-                            />
-                          ) : null}
-                        </View>
+                              }
+                            : undefined
+                        }
+                        testID={`doc-upload-${item.docType}`}
+                      />
+                      {serverDoc ? (
+                        <ProtectedDocumentPreview
+                          label={item.title}
+                          record={serverDoc}
+                          accessToken={session?.accessToken}
+                          cacheVersion={profile?.updatedAt || serverDoc.uploadedAt}
+                          replacing={busyDoc}
+                          onReplace={() => {
+                            if (!busyDoc) {
+                              void handlePickAndUploadLiveDoc(item.docType, item.title);
+                            }
+                          }}
+                        />
                       ) : null}
                     </View>
                   );
@@ -2133,13 +2489,12 @@ export const RegistrationWizardScreen: React.FC = () => {
             {/* STEP 7: REVIEW & EXPLICIT SUBMISSION */}
             {draft.currentStep === 7 && (
               <>
-                <Text style={Typography.screenTitle}>Review & submit</Text>
+                <Text style={Typography.heroTitle}>Review your application.</Text>
                 <Text style={Typography.body}>
-                  Confirm all saved profile details and required documents before sending your application to Super Admin for review.
+                  Double-check your details, confirm your declarations, and submit for review.
                 </Text>
 
-                {/* Completion Indicator */}
-                <View style={styles.completionBox}>
+                <PremiumCard tone="warm" style={{ gap: Spacing.xs }}>
                   <View style={styles.completionHeader}>
                     <Text style={Typography.bodyStrong}>Profile completion</Text>
                     <Text style={styles.completionPctText}>
@@ -2148,10 +2503,10 @@ export const RegistrationWizardScreen: React.FC = () => {
                   </View>
                   <ProgressBar
                     progressPct={completionPct}
-                    tintColor={Colors.sageDeep}
-                    height={7}
+                    tintColor={Colors.forestDeep}
+                    height={6}
                   />
-                </View>
+                </PremiumCard>
 
                 {missingSubmissionRequirements.length > 0 ? (
                   <View style={styles.reverifyCard}>
@@ -2163,6 +2518,19 @@ export const RegistrationWizardScreen: React.FC = () => {
                     </Text>
                   </View>
                 ) : null}
+
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={Typography.label}>SECTION SUMMARY</Text>
+                  <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+                    {[1, 2, 3, 4, 5, 6].map(stepNum => (
+                      <TouchableOpacity
+                        key={stepNum}
+                        onPress={() => updateField('currentStep', stepNum as ProfileCreationStep)}>
+                        <Text style={styles.editSectionLink}>S{stepNum}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
 
                 {/* Saved Server Application Summary */}
                 <View style={styles.previewCard}>
@@ -2183,6 +2551,13 @@ export const RegistrationWizardScreen: React.FC = () => {
                         {draft.gender || 'Not set'} · DOB {draft.dateOfBirth || 'Not set'} · {draft.experienceYears} yrs exp
                       </Text>
                     </View>
+                    <TouchableOpacity
+                      onPress={() => updateField('currentStep', 1)}
+                      style={styles.reviewEditButton}
+                      accessibilityRole="button"
+                      accessibilityLabel="Edit personal details">
+                      <Text style={styles.editSectionLink}>Edit</Text>
+                    </TouchableOpacity>
                   </View>
 
                   <Text style={Typography.body}>{draft.bio.trim()}</Text>
@@ -2190,14 +2565,30 @@ export const RegistrationWizardScreen: React.FC = () => {
                   <HairlineDivider />
 
                   <View style={styles.previewMetaRow}>
-                    <Text style={Typography.label}>CARE TYPES & AGE GROUPS</Text>
+                    <View style={styles.reviewMetaHeader}>
+                      <Text style={Typography.label}>CARE TYPES & AGE GROUPS</Text>
+                      <TouchableOpacity
+                        onPress={() => updateField('currentStep', 4)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit care preferences">
+                        <Text style={styles.editSectionLink}>Edit</Text>
+                      </TouchableOpacity>
+                    </View>
                     <Text style={Typography.bodyStrong}>
                       {(draft.careTypes || []).join(' · ')} | {(draft.ageGroups || []).join(' · ')}
                     </Text>
                   </View>
 
                   <View style={styles.previewMetaRow}>
-                    <Text style={Typography.label}>QUALIFICATIONS, LANGUAGES & SCHEDULE</Text>
+                    <View style={styles.reviewMetaHeader}>
+                      <Text style={Typography.label}>QUALIFICATIONS, LANGUAGES & SCHEDULE</Text>
+                      <TouchableOpacity
+                        onPress={() => updateField('currentStep', 2)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit experience">
+                        <Text style={styles.editSectionLink}>Edit</Text>
+                      </TouchableOpacity>
+                    </View>
                     <Text style={Typography.caption}>
                       {[...(draft.qualifications || draft.skills).slice(0, 4), ...draft.languages].join(' · ')}
                       {' · '}
@@ -2206,7 +2597,15 @@ export const RegistrationWizardScreen: React.FC = () => {
                   </View>
 
                   <View style={styles.previewMetaRow}>
-                    <Text style={Typography.label}>LOCATION & SERVICE RADIUS</Text>
+                    <View style={styles.reviewMetaHeader}>
+                      <Text style={Typography.label}>LOCATION & SERVICE RADIUS</Text>
+                      <TouchableOpacity
+                        onPress={() => updateField('currentStep', 5)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit service location">
+                        <Text style={styles.editSectionLink}>Edit</Text>
+                      </TouchableOpacity>
+                    </View>
                     <Text style={Typography.caption}>
                       {[draft.locality, draft.city, draft.pincode, `${draft.serviceRadiusKm ?? 15} km`]
                         .filter(Boolean)
@@ -2216,19 +2615,38 @@ export const RegistrationWizardScreen: React.FC = () => {
                   </View>
 
                   <View style={styles.previewMetaRow}>
-                    <Text style={Typography.label}>SERVER DOCUMENT STATUS</Text>
+                    <View style={styles.reviewMetaHeader}>
+                      <Text style={Typography.label}>DOCUMENT STATUS</Text>
+                      <TouchableOpacity
+                        onPress={() => updateField('currentStep', 6)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit verification documents">
+                        <Text style={styles.editSectionLink}>Edit</Text>
+                      </TouchableOpacity>
+                    </View>
                     <Text style={Typography.caption}>
-                      {[
-                        { label: 'Profile Photo', doc: resolveServerDoc('profile_photo') },
-                        { label: 'Police Verification', doc: resolveServerDoc('police_verification') },
-                        { label: 'Medical Fitness', doc: resolveServerDoc('medical_fitness') },
-                        { label: 'Identity Proof', doc: resolveServerDoc('identity_proof') },
-                        { label: 'Address Proof', doc: resolveServerDoc('address_proof') },
-                        { label: 'Experience Certificate', doc: resolveServerDoc('experience_certificate') },
-                      ]
-                        .map(entry =>
-                          `${entry.label}: ${entry.doc ? entry.doc.reviewStatus || 'Uploaded' : 'Missing'}`,
-                        )
+                      {(
+                        [
+                          { label: 'Profile Photo', docType: 'profile_photo' },
+                          { label: 'Police Verification', docType: 'police_verification' },
+                          { label: 'Medical Fitness', docType: 'medical_fitness' },
+                          { label: 'Identity Proof', docType: 'identity_proof' },
+                          { label: 'Address Proof', docType: 'address_proof' },
+                          { label: 'Experience Certificate', docType: 'experience_certificate' },
+                        ] as const
+                      )
+                        .map(entry => {
+                          const serverDoc = resolveServerDoc(entry.docType);
+                          const localDoc = !hasDraftSession
+                            ? resolveLocalDraftDoc(entry.docType)
+                            : null;
+                          const statusText = serverDoc
+                            ? serverDoc.reviewStatus || 'Uploaded'
+                            : localDoc
+                              ? 'Attached'
+                              : 'Missing';
+                          return `${entry.label}: ${statusText}`;
+                        })
                         .join('\n')}
                     </Text>
                   </View>
@@ -2313,9 +2731,15 @@ export const RegistrationWizardScreen: React.FC = () => {
 
         {/* Sticky Thumb-Reachable Bottom Action Footer */}
         <View style={styles.footer}>
-          {draft.currentStep < 7 ? (
+          {draft.currentStep < TOTAL_STEPS ? (
             <AtelierButton
               label={stepSaving ? 'Saving...' : 'Continue'}
+              style={styles.continueButton}
+              rightIcon={
+                !stepSaving ? (
+                  <ChevronRight size={18} color={Colors.inkInverse} />
+                ) : undefined
+              }
               onPress={handleNext}
               loading={stepSaving}
               disabled={stepSaving}
@@ -2353,10 +2777,33 @@ export const RegistrationWizardScreen: React.FC = () => {
         visible={dobPickerOpen}
         initialDob={formatDateDDMMYYYY(draft.dateOfBirth)}
         onClose={() => setDobPickerOpen(false)}
+        onClear={() => {
+          updateField('dateOfBirth', '');
+          setDobPickerOpen(false);
+        }}
         onConfirm={(formatted: string) => {
           const iso = parseDobToIso(formatted);
           updateField('dateOfBirth', iso || formatted);
           setDobPickerOpen(false);
+        }}
+      />
+      <TimeRangePickerModal
+        visible={timeRangeOpen}
+        onClose={() => setTimeRangeOpen(false)}
+        onConfirm={rangeLabel => {
+          const nextTimings = [rangeLabel];
+          updateField('availabilityTimings', nextTimings);
+          updateField(
+            'availabilitySummary',
+            buildAutoAvailabilitySummary(draft.availabilityDays || [], nextTimings),
+          );
+        }}
+        onClear={() => {
+          updateField('availabilityTimings', []);
+          updateField(
+            'availabilitySummary',
+            buildAutoAvailabilitySummary(draft.availabilityDays || [], []),
+          );
         }}
       />
       <FileSourcePickerSheet {...sheetProps} />
@@ -2373,11 +2820,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   topBar: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.base,
     paddingTop: Spacing.xs,
+  },
+  topBarSpacer: {
+    width: MIN_TOUCH_TARGET,
   },
   topBtn: {
     minHeight: MIN_TOUCH_TARGET,
@@ -2390,14 +2841,119 @@ const styles = StyleSheet.create({
     ...Typography.bodyStrong,
     color: Colors.forestDeep,
   },
-  saveLaterBtn: {
-    minHeight: MIN_TOUCH_TARGET,
+  topBrandBadge: {
+    position: 'absolute',
+    left: '50%',
+    marginLeft: -16,
+    top: Spacing.xs,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: Spacing.xs,
+    overflow: 'hidden',
   },
-  saveLaterText: {
-    ...Typography.captionStrong,
-    color: Colors.sageDeep,
+  topBrandLogo: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+  },
+  editSectionLink: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.forestDeep,
+  },
+  reviewEditButton: {
+    minHeight: 36,
+    minWidth: 44,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dobFieldCard: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  dobIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dobClearBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrangementHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  arrangementList: {
+    gap: Spacing.sm,
+  },
+  arrangementCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.lg,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
+  },
+  arrangementCardSelected: {
+    backgroundColor: Colors.softAqua,
+    borderColor: Colors.forestDeep,
+  },
+  arrangementIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.ivoryWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrangementIconCircleSelected: {
+    backgroundColor: Colors.forestDeep,
+  },
+  arrangementCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  arrangementCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrangementCheckSelected: {
+    backgroundColor: Colors.forestDeep,
+    borderColor: Colors.forestDeep,
   },
   progressHeader: {
     paddingHorizontal: Spacing.xl,
@@ -2415,23 +2971,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.base,
-    backgroundColor: Colors.ivoryWarm,
+    backgroundColor: Colors.surface,
     padding: Spacing.base,
     borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadows.card,
   },
   avatarCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     backgroundColor: Colors.forestDeep,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+    borderWidth: 3,
+    borderColor: Colors.sagePale,
   },
   avatarImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
   },
   photoActionsRow: {
     flexDirection: 'row',
@@ -2442,22 +3003,23 @@ const styles = StyleSheet.create({
   removePhotoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    gap: 5,
+    paddingHorizontal: 12,
+    minHeight: 36,
     borderRadius: Radii.pill,
+    backgroundColor: Colors.dangerBg,
     borderWidth: 1,
-    borderColor: '#C42B43',
+    borderColor: Colors.dangerBorder,
   },
   removePhotoText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
-    color: '#C42B43',
+    color: Colors.error,
   },
   photoErrorText: {
     fontFamily: FontFamilies.sans,
     fontSize: 12,
-    color: '#C42B43',
+    color: Colors.error,
   },
   avatarInitials: {
     fontFamily: FontFamilies.serif,
@@ -2468,15 +3030,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    gap: 6,
-    paddingHorizontal: 14,
-    minHeight: 36,
+    gap: 7,
+    paddingHorizontal: 16,
+    minHeight: 40,
     borderRadius: Radii.pill,
-    backgroundColor: Colors.ivory,
+    backgroundColor: Colors.forestDeep,
   },
   photoPillText: {
     ...Typography.captionStrong,
-    color: Colors.forestDeep,
+    color: Colors.inkInverse,
   },
   readonlyField: {
     backgroundColor: Colors.ivoryWarm,
@@ -2487,6 +3049,75 @@ const styles = StyleSheet.create({
   },
   fieldGroup: {
     gap: 8,
+  },
+  radiusHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  radiusValuePill: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.forestDeep,
+    paddingHorizontal: 12,
+  },
+  radiusValueText: {
+    fontFamily: FontFamilies.sansMedium,
+    fontSize: 13,
+    color: Colors.inkInverse,
+  },
+  radiusTrackArea: {
+    height: 54,
+    justifyContent: 'center',
+  },
+  radiusTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  radiusTick: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Colors.border,
+  },
+  radiusTickActive: {
+    backgroundColor: Colors.forest,
+  },
+  radiusTickLabel: {
+    position: 'absolute',
+    top: 16,
+    width: 30,
+    left: -10,
+    textAlign: 'center',
+    fontFamily: FontFamilies.sans,
+    fontSize: 11,
+    color: Colors.inkMuted,
+  },
+  radiusThumb: {
+    position: 'absolute',
+    width: 26,
+    height: 26,
+    marginLeft: -13,
+    borderRadius: 13,
+    backgroundColor: Colors.surface,
+    borderWidth: 2,
+    borderColor: Colors.forestDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.card,
+  },
+  radiusThumbInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.forestDeep,
   },
   chipWrap: {
     flexDirection: 'row',
@@ -2572,6 +3203,12 @@ const styles = StyleSheet.create({
   previewMetaRow: {
     gap: 3,
   },
+  reviewMetaHeader: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   errorText: {
     ...Typography.captionStrong,
     color: Colors.dangerText,
@@ -2607,5 +3244,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.ivory,
     borderTopWidth: StyleSheet.hairlineWidth || 1,
     borderTopColor: Colors.borderSubtle,
+  },
+  continueButton: {
+    minHeight: 56,
+    backgroundColor: Colors.forestDeep,
+    borderWidth: 1,
+    borderColor: Colors.forestDeep,
   },
 });
