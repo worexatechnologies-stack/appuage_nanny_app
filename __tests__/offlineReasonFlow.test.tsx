@@ -170,6 +170,17 @@ describe('PartnerContext offline reason & per-nanny history', () => {
     expect(ctx.offlineHistory).toHaveLength(1);
     expect(ctx.offlineHistory[0].onlineAtIso).toBeNull();
 
+    // Workspace refresh / preference save must NOT revert offline status back to Online
+    await act(async () => {
+      await ctx.refreshWorkspace();
+      await ctx.updatePreferences({
+        serviceAreas: ['Indiranagar'],
+      });
+    });
+
+    expect(ctx.profile?.isOnline).toBe(false);
+    expect(ctx.activeOfflineSession?.reason).toBe('Taking a break');
+
     // Return online for Lakshmi
     await act(async () => {
       await ctx.toggleOnlineStatus(true);

@@ -418,6 +418,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [phase, setPhase] = useState<AppPhase>('BOOTING');
   const [developmentPreviewEnabledState, setDevelopmentPreviewEnabledState] =
     useState(getDevelopmentPreviewEnabled);
+  const developmentPreviewEnabledRef = useRef(developmentPreviewEnabledState);
+  useEffect(() => {
+    developmentPreviewEnabledRef.current = developmentPreviewEnabledState;
+  }, [developmentPreviewEnabledState]);
   const [selectedPreviewNannyId, setSelectedPreviewNannyId] =
     useState<string | null>('preview-lakshmi');
   const [previewAvailabilityByNannyId, setPreviewAvailabilityByNannyId] =
@@ -1061,6 +1065,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const loadWorkspaceForSession = useCallback(
     async (activeSession: PartnerSession, routeOnLoad = false) => {
       if (signingOutRef.current) {
+        return;
+      }
+      if (developmentPreviewEnabledRef.current) {
+        if (routeOnLoad) {
+          setPhase('MAIN');
+        }
         return;
       }
       const epochAtStart = sessionEpochRef.current;
@@ -1886,6 +1896,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     setDevelopmentPreviewEnabled(true);
     setDevelopmentPreviewEnabledState(true);
+    developmentPreviewEnabledRef.current = true;
   }, [
     previewAvailabilityByNannyId,
   ]);
@@ -1900,6 +1911,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextPreview = preset === 'verified' || preset === 'unsubscribed';
         setDevelopmentPreviewEnabled(nextPreview);
         setDevelopmentPreviewEnabledState(nextPreview);
+        developmentPreviewEnabledRef.current = nextPreview;
         if (nextPreview) {
           setSelectedPreviewNannyId(
             preset === 'unsubscribed' ? 'preview-meera' : 'preview-lakshmi',
@@ -2650,6 +2662,12 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     async (
       updates: Parameters<PartnerContextValue['updatePreferences']>[0],
     ) => {
+      if (developmentPreviewEnabledRef.current && profile) {
+        setProfile(prev => (prev ? { ...prev, ...updates } : prev));
+        triggerHaptic('success', reduceMotion);
+        showBanner('success', 'Changes saved.');
+        return;
+      }
       if (!session) {
         return;
       }
@@ -2660,7 +2678,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       triggerHaptic('success', reduceMotion);
       showBanner('success', 'Changes saved.');
     },
-    [session, runWithSessionUpgrade, reduceMotion, showBanner],
+    [profile, session, runWithSessionUpgrade, reduceMotion, showBanner],
   );
 
   const updateNotificationPrefs = useCallback(
