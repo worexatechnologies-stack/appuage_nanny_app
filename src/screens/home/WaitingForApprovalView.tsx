@@ -22,19 +22,19 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
         {/* Hero Illustration */}
         <View style={styles.illustrationWrap}>
           <Svg width={220} height={150} viewBox="0 0 220 150">
-            <Circle cx={110} cy={80} r={68} fill="#E7EFEB" />
+            <Circle cx={110} cy={80} r={68} fill="#EFF6FF" />
             {/* Clock */}
             <Circle
               cx={150}
               cy={48}
               r={24}
               fill="#FFFFFF"
-              stroke="#557F73"
+              stroke="#2563EB"
               strokeWidth={4}
             />
             <Path
               d="M150 36 V48 L158 53"
-              stroke="#557F73"
+              stroke="#2563EB"
               strokeWidth={3}
               strokeLinecap="round"
               fill="none"
@@ -47,7 +47,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
             />
             <Path
               d="M58 122 C58 90 118 90 118 122 Z"
-              fill="#557F73"
+              fill="#2563EB"
             />
             {/* Checklist */}
             <Rect
@@ -57,7 +57,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
               height={58}
               rx={8}
               fill="#FFFFFF"
-              stroke="#E2E5E1"
+              stroke="#E2E8F0"
               strokeWidth={2}
             />
             <Circle cx={136} cy={92} r={5} fill="#2E7D32" />
@@ -120,7 +120,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
 
         {/* What Happens Next Card */}
         <View style={styles.nextCard}>
-          <Info size={20} color="#557F73" />
+          <Info size={20} color="#2563EB" />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={styles.nextTitle}>What happens next?</Text>
             <Text style={styles.nextDesc}>
@@ -137,7 +137,7 @@ export const WaitingForApprovalView: React.FC<WaitingForApprovalViewProps> = ({
             onPress={onOpenVerification}
             accessibilityRole="button"
             testID="offline-eligibility-action-btn">
-            <FileText size={15} color="#557F73" />
+            <FileText size={15} color="#2563EB" />
             <Text style={styles.reuploadBtnText}>
               Update / Re-upload Documents
             </Text>

@@ -88,7 +88,7 @@ interface GlobalIconProps {
 export const GlobalIcon: React.FC<GlobalIconProps> = ({
   name,
   size = 20,
-  color = '#557F73',
+  color = '#2563EB',
   strokeWidth = 1.9,
   disabled = false,
 }) => {

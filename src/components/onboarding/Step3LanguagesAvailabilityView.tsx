@@ -110,14 +110,14 @@ export function buildAutoAvailabilitySummary(
 
 const LanguageGlobeIllustration: React.FC = () => (
   <Svg width={96} height={74} viewBox="0 0 96 74">
-    {/* Soft mint aura */}
-    <Circle cx={48} cy={38} r={30} fill="#E4F4EC" />
+    {/* Soft champagne aura */}
+    <Circle cx={48} cy={38} r={30} fill="#F1F5F9" />
     {/* Globe */}
     <Circle
       cx={38}
       cy={38}
       r={18}
-      fill="#DDF1E8"
+      fill="#EFF6FF"
       stroke={STEP3_COLORS.forestPrimary}
       strokeWidth={1.8}
     />
@@ -597,7 +597,7 @@ const styles = StyleSheet.create({
     padding: Spacing.base,
     gap: Spacing.md,
     borderWidth: 1,
-    borderColor: '#E9F0EC',
+    borderColor: '#F1F5F9',
     ...Shadows.card,
   },
   cardHeader: {
