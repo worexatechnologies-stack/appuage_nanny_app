@@ -82,19 +82,26 @@ export function buildAutoAvailabilitySummary(
   const firstTiming = (timings[0] || '').trim();
   let shiftPart = 'daytime';
   if (firstTiming) {
-    const startHour = Number(firstTiming.split(':')[0]);
-    if (!Number.isNaN(startHour)) {
-      if (startHour >= 20 || startHour < 5) {
-        shiftPart = 'night shift';
-      } else if (startHour >= 16) {
-        shiftPart = 'evening';
-      } else if (startHour >= 12) {
-        shiftPart = 'afternoon';
-      } else {
-        shiftPart = 'daytime';
-      }
+    if (
+      firstTiming.toLowerCase() === '24/7' ||
+      firstTiming === '00:00-23:59'
+    ) {
+      shiftPart = '24/7 full-time (live-in)';
     } else {
-      shiftPart = firstTiming.toLowerCase();
+      const startHour = Number(firstTiming.split(':')[0]);
+      if (!Number.isNaN(startHour)) {
+        if (startHour >= 20 || startHour < 5) {
+          shiftPart = 'night shift';
+        } else if (startHour >= 16) {
+          shiftPart = 'evening';
+        } else if (startHour >= 12) {
+          shiftPart = 'afternoon';
+        } else {
+          shiftPart = 'daytime';
+        }
+      } else {
+        shiftPart = firstTiming.toLowerCase();
+      }
     }
   }
 
@@ -223,6 +230,7 @@ interface Step3Props {
   onToggleLanguage: (lang: string) => void;
   onToggleDay: (dayId: string) => void;
   onOpenTimePicker: () => void;
+  onSelectTiming?: (timing: string) => void;
   onClearLanguages?: () => void;
   onClearDays?: () => void;
 }
@@ -235,6 +243,7 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
   onToggleLanguage,
   onToggleDay,
   onOpenTimePicker,
+  onSelectTiming,
   onClearLanguages,
   onClearDays,
 }) => {
@@ -244,9 +253,13 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
   const filteredLanguages = PARTNER_LANGUAGES.filter(l =>
     l.toLowerCase().includes(langQuery.trim().toLowerCase()),
   );
-  const displayTiming =
-    availabilityTimings.length > 0
-      ? availabilityTimings[0].replace('-', ' - ')
+  const rawTiming = availabilityTimings[0] || '';
+  const is24x7Selected =
+    rawTiming.toLowerCase() === '24/7' || rawTiming === '00:00-23:59';
+  const displayTiming = is24x7Selected
+    ? '24/7 · Full-time (Client place)'
+    : rawTiming
+      ? rawTiming.replace('-', ' - ')
       : '09:00 - 17:00';
 
   const computedSummary =
@@ -268,14 +281,26 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
 
       {/* Card 1: Spoken Languages */}
       <View style={styles.card}>
-        <View style={styles.cardHeader}>
+        <TouchableOpacity
+          style={styles.cardHeader}
+          onPress={() => {
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            setExpandedPanel(p => (p === 'languages' ? null : 'languages'));
+          }}
+          activeOpacity={0.8}>
           <View style={styles.iconCircle}>
             <Mic size={18} color={STEP3_COLORS.forestPrimary} />
           </View>
-          <Text style={styles.cardTitle}>Spoken Languages</Text>
+          <Text numberOfLines={1} style={styles.cardTitle}>
+            Spoken Languages
+          </Text>
           <Text style={styles.countText}>{languages.length} selected</Text>
-          <ChevronUp size={16} color={STEP3_COLORS.inkSecondary} />
-        </View>
+          {expandedPanel === 'languages' ? (
+            <ChevronUp size={16} color={STEP3_COLORS.inkSecondary} />
+          ) : (
+            <ChevronDown size={16} color={STEP3_COLORS.inkSecondary} />
+          )}
+        </TouchableOpacity>
 
         {languages.length > 0 ? (
           <View style={styles.chipsWrap}>
@@ -365,14 +390,26 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
 
       {/* Card 2: Available Weekdays */}
       <View style={styles.card}>
-        <View style={styles.cardHeader}>
+        <TouchableOpacity
+          style={styles.cardHeader}
+          onPress={() => {
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            setExpandedPanel(p => (p === 'days' ? null : 'days'));
+          }}
+          activeOpacity={0.8}>
           <View style={styles.iconCircle}>
             <Calendar size={18} color={STEP3_COLORS.forestPrimary} />
           </View>
-          <Text style={styles.cardTitle}>Available Weekdays</Text>
+          <Text numberOfLines={1} style={styles.cardTitle}>
+            Available Weekdays
+          </Text>
           <Text style={styles.countText}>{availabilityDays.length} selected</Text>
-          <ChevronUp size={16} color={STEP3_COLORS.inkSecondary} />
-        </View>
+          {expandedPanel === 'days' ? (
+            <ChevronUp size={16} color={STEP3_COLORS.inkSecondary} />
+          ) : (
+            <ChevronDown size={16} color={STEP3_COLORS.inkSecondary} />
+          )}
+        </TouchableOpacity>
 
         <View style={styles.chipsWrap}>
           {WEEKDAYS_LIST.map(day => {
@@ -398,22 +435,6 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
               </TouchableOpacity>
             );
           })}
-          <View style={styles.inlineMenuFooter}>
-            {onClearDays ? (
-              <TouchableOpacity
-                onPress={onClearDays}
-                disabled={availabilityDays.length === 0}
-                accessibilityRole="button">
-                <Text style={styles.clearAllText}>Clear All</Text>
-              </TouchableOpacity>
-            ) : <View />}
-            <TouchableOpacity
-              style={styles.doneBtn}
-              onPress={() => setExpandedPanel(null)}
-              accessibilityRole="button">
-              <Text style={styles.doneBtnText}>Done</Text>
-            </TouchableOpacity>
-          </View>
         </View>
 
         <TouchableOpacity
@@ -427,7 +448,7 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
           testID="reg-weekdays-multiselect">
           <Plus size={16} color={STEP3_COLORS.forestPrimary} />
           <Text style={styles.outlinedBtnText}>
-            {expandedPanel === 'days' ? 'Done' : 'Add More Days'}
+            {expandedPanel === 'days' ? 'Done Selecting Days' : 'Add More Days'}
           </Text>
         </TouchableOpacity>
 
@@ -453,6 +474,24 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
                 </TouchableOpacity>
               );
             })}
+            <View style={styles.inlineMenuFooter}>
+              {onClearDays ? (
+                <TouchableOpacity
+                  onPress={onClearDays}
+                  disabled={availabilityDays.length === 0}
+                  accessibilityRole="button">
+                  <Text style={styles.clearAllText}>Clear All</Text>
+                </TouchableOpacity>
+              ) : (
+                <View />
+              )}
+              <TouchableOpacity
+                style={styles.doneBtn}
+                onPress={() => setExpandedPanel(null)}
+                accessibilityRole="button">
+                <Text style={styles.doneBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         ) : null}
       </View>
@@ -463,7 +502,9 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
           <View style={styles.iconCircle}>
             <Clock size={18} color={STEP3_COLORS.forestPrimary} />
           </View>
-          <Text style={styles.cardTitle}>Availability Timings</Text>
+          <Text numberOfLines={1} style={styles.cardTitle}>
+            Availability Timings
+          </Text>
         </View>
 
         <TouchableOpacity
@@ -476,6 +517,31 @@ export const Step3LanguagesAvailabilityView: React.FC<Step3Props> = ({
           <Text style={styles.mintFieldText}>{displayTiming}</Text>
           <ChevronDown size={18} color={STEP3_COLORS.inkSecondary} />
         </TouchableOpacity>
+
+        {onSelectTiming ? (
+          <View style={styles.chipsWrap}>
+            <TouchableOpacity
+              style={[styles.dayChip, is24x7Selected && styles.mintChip]}
+              onPress={() =>
+                onSelectTiming(is24x7Selected ? '09:00-17:00' : '24/7')
+              }
+              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityState={{ selected: is24x7Selected }}
+              testID="reg-timings-24x7-btn">
+              <Text
+                style={[
+                  styles.dayChipText,
+                  is24x7Selected && styles.mintChipText,
+                ]}>
+                24/7 · Full-time (Client place)
+              </Text>
+              {is24x7Selected ? (
+                <Check size={14} color={STEP3_COLORS.forestPrimary} strokeWidth={2.4} />
+              ) : null}
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
 
       {/* Card 4: Availability Summary */}

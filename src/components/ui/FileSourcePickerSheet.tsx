@@ -28,6 +28,7 @@ export interface FileSourcePickerRequest {
   title?: string;
   subtitle?: string;
   imagesOnly?: boolean;
+  cameraOnly?: boolean;
   useFrontCamera?: boolean;
 }
 
@@ -46,6 +47,7 @@ export const FileSourcePickerSheet: React.FC<FileSourcePickerSheetProps> = ({
   title,
   subtitle,
   imagesOnly = false,
+  cameraOnly = false,
   onSelect,
 }) => {
   const insets = useSafeAreaInsets();
@@ -69,9 +71,11 @@ export const FileSourcePickerSheet: React.FC<FileSourcePickerSheetProps> = ({
     title || (imagesOnly ? 'Upload Photo' : 'Upload Document');
   const sheetSubtitle =
     subtitle ||
-    (imagesOnly
-      ? 'Choose a photo from your camera, gallery, or files'
-      : 'Choose a file from your camera, photo gallery, or device storage');
+    (cameraOnly
+      ? 'Take a live photo using your phone camera'
+      : imagesOnly
+        ? 'Choose a photo from your camera, gallery, or files'
+        : 'Choose a file from your camera, photo gallery, or device storage');
 
   return (
     <View style={styles.overlayRoot} pointerEvents="box-none">
@@ -117,39 +121,43 @@ export const FileSourcePickerSheet: React.FC<FileSourcePickerSheetProps> = ({
             </View>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.optionRow}
-            onPress={() => onSelect('gallery')}
-            activeOpacity={0.75}
-            accessibilityRole="button">
-            <View style={styles.optionIconWrap}>
-              <Images size={20} color={Colors.forestDeep} />
-            </View>
-            <View style={styles.optionTextWrap}>
-              <Text style={styles.optionTitle}>Photo Gallery</Text>
-              <Text style={styles.optionDesc}>
-                Select an existing image from your photos
-              </Text>
-            </View>
-          </TouchableOpacity>
+          {!cameraOnly ? (
+            <>
+              <TouchableOpacity
+                style={styles.optionRow}
+                onPress={() => onSelect('gallery')}
+                activeOpacity={0.75}
+                accessibilityRole="button">
+                <View style={styles.optionIconWrap}>
+                  <Images size={20} color={Colors.forestDeep} />
+                </View>
+                <View style={styles.optionTextWrap}>
+                  <Text style={styles.optionTitle}>Photo Gallery</Text>
+                  <Text style={styles.optionDesc}>
+                    Select an existing image from your photos
+                  </Text>
+                </View>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.optionRow}
-            onPress={() => onSelect('files')}
-            activeOpacity={0.75}
-            accessibilityRole="button">
-            <View style={styles.optionIconWrap}>
-              <FolderOpen size={20} color={Colors.forestDeep} />
-            </View>
-            <View style={styles.optionTextWrap}>
-              <Text style={styles.optionTitle}>Browse Device Files</Text>
-              <Text style={styles.optionDesc}>
-                {imagesOnly
-                  ? 'Pick an image from Files, Downloads, or Drive'
-                  : 'Pick a PDF, image, or document from storage & Drive'}
-              </Text>
-            </View>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.optionRow}
+                onPress={() => onSelect('files')}
+                activeOpacity={0.75}
+                accessibilityRole="button">
+                <View style={styles.optionIconWrap}>
+                  <FolderOpen size={20} color={Colors.forestDeep} />
+                </View>
+                <View style={styles.optionTextWrap}>
+                  <Text style={styles.optionTitle}>Browse Device Files</Text>
+                  <Text style={styles.optionDesc}>
+                    {imagesOnly
+                      ? 'Pick an image from Files, Downloads, or Drive'
+                      : 'Pick a PDF, image, or document from storage & Drive'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </>
+          ) : null}
         </View>
 
         <TouchableOpacity
@@ -219,6 +227,7 @@ export function useFileSourcePicker() {
     title: request?.title,
     subtitle: request?.subtitle,
     imagesOnly: request?.imagesOnly,
+    cameraOnly: request?.cameraOnly,
     useFrontCamera: request?.useFrontCamera,
     onSelect: handleSelect,
   };

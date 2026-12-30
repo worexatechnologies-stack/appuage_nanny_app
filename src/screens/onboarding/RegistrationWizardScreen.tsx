@@ -660,6 +660,7 @@ export const RegistrationWizardScreen: React.FC = () => {
       const picked = await pickWithChooser({
         title,
         imagesOnly: docType === 'profile_photo',
+        cameraOnly: docType === 'profile_photo',
         useFrontCamera: docType === 'profile_photo',
       });
       if (picked.cancelled) {
@@ -1953,6 +1954,17 @@ export const RegistrationWizardScreen: React.FC = () => {
                   );
                 }}
                 onOpenTimePicker={() => setTimeRangeOpen(true)}
+                onSelectTiming={timing => {
+                  const nextTimings = [timing];
+                  updateField('availabilityTimings', nextTimings);
+                  updateField(
+                    'availabilitySummary',
+                    buildAutoAvailabilitySummary(
+                      draft.availabilityDays || [],
+                      nextTimings,
+                    ),
+                  );
+                }}
                 onClearLanguages={() => updateField('languages', [])}
                 onClearDays={() => {
                   updateField('availabilityDays', []);
@@ -1986,27 +1998,6 @@ export const RegistrationWizardScreen: React.FC = () => {
                   </View>
                 </View>
 
-                <InlineDropdown
-                  label="CARE TYPES (SUPPORTED BY APPUGE) *"
-                  multiple
-                  placeholder="Select care types"
-                  options={CANONICAL_CARE_TYPES.map(c => ({
-                    value: c.id,
-                    label: c.label,
-                    subtitle: c.desc,
-                  }))}
-                  selectedValues={draft.careTypes || []}
-                  expanded={activeSheet === 'careTypes'}
-                  onToggle={() =>
-                    setActiveSheet(p =>
-                      p === 'careTypes' ? null : 'careTypes',
-                    )
-                  }
-                  onClose={() => setActiveSheet(null)}
-                  onChangeValues={vals => updateField('careTypes', vals)}
-                  testID="reg-caretypes-multiselect"
-                />
-
                 <View style={styles.fieldGroup}>
                   <Text style={Typography.label}>CHOOSE AGE GROUPS</Text>
                   <View style={styles.tileGrid}>
@@ -2022,26 +2013,6 @@ export const RegistrationWizardScreen: React.FC = () => {
                     ))}
                   </View>
                 </View>
-
-                <InlineDropdown
-                  label="AGE GROUPS SUPPORTED *"
-                  multiple
-                  placeholder="Select age groups"
-                  options={CANONICAL_AGE_GROUPS.map(a => ({
-                    value: a.id,
-                    label: a.label,
-                  }))}
-                  selectedValues={draft.ageGroups || []}
-                  expanded={activeSheet === 'ageGroups'}
-                  onToggle={() =>
-                    setActiveSheet(p =>
-                      p === 'ageGroups' ? null : 'ageGroups',
-                    )
-                  }
-                  onClose={() => setActiveSheet(null)}
-                  onChangeValues={vals => updateField('ageGroups', vals)}
-                  testID="reg-agegroups-multiselect"
-                />
 
                 <View style={styles.fieldGroup}>
                   <Text style={Typography.label}>PREFERRED WORK TYPE</Text>
@@ -2246,61 +2217,6 @@ export const RegistrationWizardScreen: React.FC = () => {
                   onChangeValues={vals => updateField('serviceAreas', vals)}
                   testID="reg-service-areas-multiselect"
                 />
-
-                <View style={styles.fieldGroup} testID="reg-radius-slider">
-                  <View style={styles.radiusHeaderRow}>
-                    <Text style={Typography.label}>SERVICE RADIUS</Text>
-                    <View style={styles.radiusValuePill}>
-                      <MapPin size={14} color={Colors.inkInverse} />
-                      <Text style={styles.radiusValueText}>
-                        {draft.serviceRadiusKm ?? 15} km
-                      </Text>
-                    </View>
-                  </View>
-                  <View
-                    style={styles.radiusTrackArea}
-                    onLayout={event => setRadiusTrackWidth(event.nativeEvent.layout.width)}
-                    {...radiusPanResponder.panHandlers}
-                    accessibilityRole="adjustable"
-                    accessibilityValue={{
-                      min: 5,
-                      max: 50,
-                      now: draft.serviceRadiusKm ?? 15,
-                    }}>
-                    <View style={styles.radiusTrack}>
-                      {SERVICE_RADIUS_OPTIONS.map((km, index) => (
-                        <View
-                          key={km}
-                          style={[
-                            styles.radiusTick,
-                            km <= (draft.serviceRadiusKm ?? 15) && styles.radiusTickActive,
-                          ]}
-                        >
-                          {index === 0 ||
-                          index === SERVICE_RADIUS_OPTIONS.length - 1 ||
-                          km === (draft.serviceRadiusKm ?? 15) ? (
-                            <Text style={styles.radiusTickLabel}>{km}</Text>
-                          ) : null}
-                        </View>
-                      ))}
-                    </View>
-                    <View
-                      style={[
-                        styles.radiusThumb,
-                        {
-                          left: `${
-                            (SERVICE_RADIUS_OPTIONS.indexOf(
-                              (draft.serviceRadiusKm ?? 15) as (typeof SERVICE_RADIUS_OPTIONS)[number],
-                            ) /
-                              (SERVICE_RADIUS_OPTIONS.length - 1)) *
-                              100
-                          }%`,
-                        },
-                      ]}>
-                      <View style={styles.radiusThumbInner} />
-                    </View>
-                  </View>
-                </View>
 
                 <AtelierTextInput
                   label="ABOUT YOUR CARE STYLE *"
@@ -2789,6 +2705,16 @@ export const RegistrationWizardScreen: React.FC = () => {
       />
       <TimeRangePickerModal
         visible={timeRangeOpen}
+        startTime={
+          draft.availabilityTimings?.[0] === '24/7'
+            ? '24/7'
+            : draft.availabilityTimings?.[0]?.split('-')[0] || '09:00'
+        }
+        endTime={
+          draft.availabilityTimings?.[0] === '24/7'
+            ? '23:59'
+            : draft.availabilityTimings?.[0]?.split('-')[1] || '17:00'
+        }
         onClose={() => setTimeRangeOpen(false)}
         onConfirm={rangeLabel => {
           const nextTimings = [rangeLabel];

@@ -1,9 +1,12 @@
+import { isRemoteBackendConfigured } from '../services/api/config';
+
 declare const __DEV__: boolean | undefined;
 
 export const isDevelopmentPreviewAvailable =
   typeof __DEV__ === 'boolean' && __DEV__;
 
-let developmentPreviewEnabled = isDevelopmentPreviewAvailable;
+let developmentPreviewEnabled =
+  isDevelopmentPreviewAvailable && !isRemoteBackendConfigured();
 
 export function getDevelopmentPreviewEnabled(): boolean {
   return isDevelopmentPreviewAvailable && developmentPreviewEnabled;

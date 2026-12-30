@@ -14,6 +14,11 @@ import {
   setDevelopmentPreviewEnabled,
 } from '../config/developmentPreview';
 import {
+  canAccessApprovedHome,
+  isRegistrationCompleteAndSubmitted,
+  resolveAuthenticatedPhase,
+} from '../utils/navigationGuards';
+import {
   PREVIEW_BOOKINGS,
   PREVIEW_NANNIES,
   PREVIEW_NOTIFICATIONS,
@@ -419,11 +424,16 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [developmentPreviewEnabledState, setDevelopmentPreviewEnabledState] =
     useState(getDevelopmentPreviewEnabled);
   const developmentPreviewEnabledRef = useRef(developmentPreviewEnabledState);
+  const isDemoSwitcherActiveRef = useRef(false);
   useEffect(() => {
     developmentPreviewEnabledRef.current = developmentPreviewEnabledState;
   }, [developmentPreviewEnabledState]);
   const [selectedPreviewNannyId, setSelectedPreviewNannyId] =
     useState<string | null>('preview-lakshmi');
+  const selectedPreviewNannyIdRef = useRef(selectedPreviewNannyId);
+  useEffect(() => {
+    selectedPreviewNannyIdRef.current = selectedPreviewNannyId;
+  }, [selectedPreviewNannyId]);
   const [previewAvailabilityByNannyId, setPreviewAvailabilityByNannyId] =
     useState<Record<string, boolean>>({});
   const [activeOfflineSessionByNannyId, setActiveOfflineSessionByNannyId] =
@@ -435,6 +445,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [pendingSignup, setPendingSignup] =
     useState<PendingRegistrationAuth | null>(null);
   const [profile, setProfile] = useState<PartnerProfile | null>(null);
+  const profileRef = useRef(profile);
+  const selectPreviewNannyRef = useRef<((nannyId: string) => void) | null>(null);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
   const [enquiries, setEnquiries] = useState<CustomerEnquiry[]>([]);
   const [upcomingSessions, setUpcomingSessions] = useState<
     UpcomingCareSession[]
@@ -662,6 +677,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const resetPrivateInMemoryState = useCallback(() => {
+    isDemoSwitcherActiveRef.current = false;
     setSession(null);
     setSessionUpgradeState('idle');
     setSessionUpgradeError(null);
@@ -1067,7 +1083,16 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (signingOutRef.current) {
         return;
       }
-      if (developmentPreviewEnabledRef.current) {
+      if (
+        developmentPreviewEnabledRef.current &&
+        isDemoSwitcherActiveRef.current &&
+        activeSession.mode === 'DEMO'
+      ) {
+        if (!profileRef.current) {
+          selectPreviewNannyRef.current?.(
+            selectedPreviewNannyIdRef.current || 'preview-lakshmi',
+          );
+        }
         if (routeOnLoad) {
           setPhase('MAIN');
         }
@@ -1164,17 +1189,9 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
           }
 
           if (routeOnLoad) {
-            const overallState = snap.profile.verification.overallState;
-            const rawStatus = (snap.profile.applicationStatus || '').trim().toLowerCase();
-            const isDraftLike =
-              rawStatus === 'draft' ||
-              rawStatus === 'incomplete' ||
-              (!snap.profile.profileSubmitted &&
-                overallState !== 'APPROVED' &&
-                overallState !== 'UNDER_REVIEW' &&
-                overallState !== 'ADDITIONAL_INFO_REQUIRED' &&
-                overallState !== 'REJECTED');
-            setPhase(isDraftLike ? 'REGISTRATION' : 'MAIN');
+            setPhase(resolveAuthenticatedPhase(snap.profile));
+          } else if (!isRegistrationCompleteAndSubmitted(snap.profile)) {
+            setPhase(prev => (prev === 'MAIN' ? 'REGISTRATION' : prev));
           }
         } catch (err) {
           if (sessionEpochRef.current !== epochAtStart || signingOutRef.current) {
@@ -1191,7 +1208,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
               text: 'Session expired. Please sign in again.',
             });
           } else if (routeOnLoad) {
-            setPhase('MAIN');
+            setPhase(resolveAuthenticatedPhase(profileRef.current));
           }
         } finally {
           if (
@@ -1847,9 +1864,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
   const setDevelopmentPreviewEnabledValue = useCallback((enabled: boolean) => {
     const next = setDevelopmentPreviewEnabled(enabled);
     setDevelopmentPreviewEnabledState(next);
-  }, [
-    previewAvailabilityByNannyId,
-  ]);
+    developmentPreviewEnabledRef.current = next;
+    if (!next) {
+      isDemoSwitcherActiveRef.current = false;
+    }
+  }, []);
 
   const selectPreviewNanny = useCallback((nannyId: string) => {
     if (!isDevelopmentPreviewAvailable) {
@@ -1859,13 +1878,17 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!selected) {
       return;
     }
+    isDemoSwitcherActiveRef.current = true;
     setSelectedPreviewNannyId(selected.id);
+    selectedPreviewNannyIdRef.current = selected.id;
     const savedOnline = previewAvailabilityByNannyId[selected.id];
-    setProfile({
+    const nextPreviewProfile = {
       ...selected.profile,
       profileSubmitted: true,
       isOnline: savedOnline !== undefined ? savedOnline : true,
-    });
+    };
+    profileRef.current = nextPreviewProfile;
+    setProfile(nextPreviewProfile);
     setEnquiries(PREVIEW_REQUESTS.map(request => ({
       ...request,
       additionalServices:
@@ -1901,6 +1924,10 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     previewAvailabilityByNannyId,
   ]);
 
+  useEffect(() => {
+    selectPreviewNannyRef.current = selectPreviewNanny;
+  }, [selectPreviewNanny]);
+
   const resetPreviewNanny = useCallback(() => {
     selectPreviewNanny('preview-lakshmi');
   }, [selectPreviewNanny]);
@@ -1912,13 +1939,13 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
         setDevelopmentPreviewEnabled(nextPreview);
         setDevelopmentPreviewEnabledState(nextPreview);
         developmentPreviewEnabledRef.current = nextPreview;
+        isDemoSwitcherActiveRef.current = nextPreview;
         if (nextPreview) {
-          setSelectedPreviewNannyId(
-            preset === 'unsubscribed' ? 'preview-meera' : 'preview-lakshmi',
-          );
-          setEnquiries(PREVIEW_REQUESTS);
-          setManagedBookings(PREVIEW_BOOKINGS);
-          setNotifications(PREVIEW_NOTIFICATIONS);
+          const targetPreviewId =
+            preset === 'unsubscribed' ? 'preview-meera' : 'preview-lakshmi';
+          setSelectedPreviewNannyId(targetPreviewId);
+          selectedPreviewNannyIdRef.current = targetPreviewId;
+          selectPreviewNanny(targetPreviewId);
         }
       }
       const res = await demoSandboxGateway.enterDemoSandbox(preset);
@@ -2473,7 +2500,7 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
       ) {
         return;
       }
-      if (developmentPreviewEnabledState) {
+      if (developmentPreviewEnabledState && isDemoSwitcherActiveRef.current) {
         availabilityUpdateInFlightRef.current = true;
         setIsUpdatingAvailability(true);
         setAvailabilityError(null);
@@ -2662,7 +2689,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
     async (
       updates: Parameters<PartnerContextValue['updatePreferences']>[0],
     ) => {
-      if (developmentPreviewEnabledRef.current && profile) {
+      if (
+        developmentPreviewEnabledRef.current &&
+        isDemoSwitcherActiveRef.current &&
+        profile
+      ) {
         setProfile(prev => (prev ? { ...prev, ...updates } : prev));
         triggerHaptic('success', reduceMotion);
         showBanner('success', 'Changes saved.');
@@ -3374,7 +3405,11 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const homeState = useMemo(
     () =>
-      developmentPreviewEnabledState
+      canAccessApprovedHome(
+        profile,
+        developmentPreviewEnabledState,
+        isDevelopmentPreviewAvailable,
+      ) && profile?.verification?.overallState !== 'APPROVED'
         ? 'APPROVED_SUB_ACTIVE_OFFLINE'
         : computeHomeWorkspaceState(profile),
     [developmentPreviewEnabledState, profile],
@@ -3382,8 +3417,14 @@ export const PartnerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const eligible = useMemo(
     () =>
-      developmentPreviewEnabledState
-        ? true
+      canAccessApprovedHome(
+        profile,
+        developmentPreviewEnabledState,
+        isDevelopmentPreviewAvailable,
+      )
+        ? profile?.verification?.overallState === 'APPROVED'
+          ? isPartnerEligibleForEnquiries(profile)
+          : true
         : isPartnerEligibleForEnquiries(profile),
     [developmentPreviewEnabledState, profile],
   );

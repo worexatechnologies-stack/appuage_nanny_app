@@ -20,7 +20,7 @@ function readEnvString(key: string): string | null {
   return val ? val : null;
 }
 
-const DEFAULT_API_BASE_URL: string | null = null;
+const DEFAULT_API_BASE_URL: string | null = 'https://appuge.com';
 
 export const NANNY_LIVE_WS_PATH = '/api/v1/nannies/live';
 

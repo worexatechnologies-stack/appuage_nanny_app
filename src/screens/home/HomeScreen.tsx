@@ -22,6 +22,7 @@ import {
   ChevronRight,
   Clock,
   Globe,
+  Inbox,
   Info,
   Lock,
   MapPin,
@@ -64,6 +65,8 @@ import { CustomerEnquiry } from '../../types/domain';
 import { OfflineHomeScreen } from './OfflineHomeScreen';
 import { OfflineReasonModal } from '../../components/availability/OfflineReasonModal';
 import { buildHomeTimeline } from '../../data/frontendPreviewData';
+import { isDevelopmentPreviewAvailable } from '../../config/developmentPreview';
+import { canAccessApprovedHome } from '../../utils/navigationGuards';
 
 interface HomeScreenProps {
   onNavigateTab: (tab: MainTabRoute) => void;
@@ -196,11 +199,11 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
     developmentPreviewEnabled,
   } = usePartner();
 
-  const isVerifiedStatus =
-    developmentPreviewEnabled ||
-    (profile?.applicationStatus
-      ? profile.applicationStatus === 'verified'
-      : profile?.verification?.overallState === 'APPROVED');
+  const isVerifiedStatus = canAccessApprovedHome(
+    profile,
+    developmentPreviewEnabled,
+    isDevelopmentPreviewAvailable,
+  );
   const isActivatingApprovedAccount = Boolean(
     isVerifiedStatus &&
       session?.isOnboardingToken &&
@@ -541,30 +544,46 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               testID="home-online-switch"
             />
             <View style={styles.availabilityFooter}>
-              <Text
-                style={[
-                  styles.availabilityStateLabel,
-                  isOnline && styles.availabilityStateLabelOnline,
-                ]}>
-                {isOnline
-                  ? 'ONLINE · VISIBLE TO PARENTS'
-                  : isBackendOnline
-                    ? 'ONLINE · REQUESTS PAUSED'
-                  : isEligibleOffline
-                    ? 'OFFLINE · NOT VISIBLE'
-                    : 'NOT AVAILABLE'}
-              </Text>
+              <View style={styles.availabilityStateRow}>
+                <View
+                  style={[
+                    styles.availabilityStateDot,
+                    isOnline && styles.availabilityStateDotOnline,
+                  ]}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.availabilityStateLabel,
+                    isOnline && styles.availabilityStateLabelOnline,
+                  ]}>
+                  {isOnline
+                    ? 'VISIBLE TO PARENTS'
+                    : isBackendOnline
+                      ? 'REQUESTS PAUSED'
+                      : isEligibleOffline
+                        ? 'HIDDEN FROM PARENTS'
+                        : 'NOT AVAILABLE'}
+                </Text>
+              </View>
               <TouchableOpacity
+                style={styles.availabilityLinkBtn}
                 onPress={openAvailabilityModal}
+                activeOpacity={0.78}
                 accessibilityRole="button"
                 testID="home-schedule-areas-btn">
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.availabilityLink,
                     isOnline && styles.availabilityLinkOnline,
                   ]}>
-                  Schedule & Service Areas →
+                  Schedule & Areas
                 </Text>
+                <ChevronRight
+                  size={14}
+                  color={isOnline ? Colors.success : Colors.forestDeep}
+                />
               </TouchableOpacity>
             </View>
           </View>
@@ -679,32 +698,48 @@ export const OnlineHomeScreen: React.FC<HomeScreenProps> = ({
               onPress={() => onNavigateTab('Requests')}
               activeOpacity={0.82}
               accessibilityRole="button">
-              <Bell size={15} color={Colors.forestDeep} />
-              <Text style={styles.quickActionText}>Requests</Text>
+              <View style={styles.quickActionIconWrap}>
+                <Inbox size={17} color={Colors.forestDeep} />
+              </View>
+              <Text numberOfLines={1} style={styles.quickActionText}>
+                Requests
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickActionPill}
               onPress={openAvailabilityModal}
               activeOpacity={0.82}
               accessibilityRole="button">
-              <Clock size={15} color={Colors.forestDeep} />
-              <Text style={styles.quickActionText}>Schedule</Text>
+              <View style={styles.quickActionIconWrap}>
+                <Clock size={17} color={Colors.forestDeep} />
+              </View>
+              <Text numberOfLines={1} style={styles.quickActionText}>
+                Schedule
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickActionPill}
               onPress={() => onNavigateTab('Payments')}
               activeOpacity={0.82}
               accessibilityRole="button">
-              <Wallet size={15} color={Colors.forestDeep} />
-              <Text style={styles.quickActionText}>Wallet</Text>
+              <View style={styles.quickActionIconWrap}>
+                <Wallet size={17} color={Colors.forestDeep} />
+              </View>
+              <Text numberOfLines={1} style={styles.quickActionText}>
+                Wallet
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickActionPill}
               onPress={() => onNavigateTab('Profile')}
               activeOpacity={0.82}
               accessibilityRole="button">
-              <UserCheck size={15} color={Colors.forestDeep} />
-              <Text style={styles.quickActionText}>Profile</Text>
+              <View style={styles.quickActionIconWrap}>
+                <UserCheck size={17} color={Colors.forestDeep} />
+              </View>
+              <Text numberOfLines={1} style={styles.quickActionText}>
+                Profile
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -1787,25 +1822,49 @@ const styles = StyleSheet.create({
   },
   availabilityFooter: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 8,
     paddingHorizontal: 4,
+    paddingTop: 2,
+  },
+  availabilityStateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  availabilityStateDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: Colors.inkMuted,
+  },
+  availabilityStateDotOnline: {
+    backgroundColor: Colors.success,
   },
   availabilityStateLabel: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 0.7,
-    color: Colors.terracotta,
+    letterSpacing: 0.6,
+    color: Colors.inkSecondary,
   },
   availabilityStateLabelOnline: {
     color: Colors.success,
   },
+  availabilityLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.softAqua,
+  },
   availabilityLink: {
     ...Typography.captionStrong,
-    color: Colors.terracotta,
+    color: Colors.forestDeep,
   },
   availabilityLinkOnline: {
     color: Colors.success,
@@ -2367,26 +2426,34 @@ const styles = StyleSheet.create({
   },
   quickActionsRow: {
     flexDirection: 'row',
-    gap: Spacing.xs,
+    gap: Spacing.sm,
   },
   quickActionPill: {
     flex: 1,
-    minHeight: 44,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: Colors.surface,
-    borderRadius: Radii.pill,
+    borderRadius: Radii.lg,
     borderWidth: 1,
     borderColor: Colors.border,
-    paddingHorizontal: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+    ...Shadows.soft,
+  },
+  quickActionIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.softAqua,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   quickActionText: {
     fontFamily: FontFamilies.sansMedium,
     fontSize: 12,
     fontWeight: '600',
-    color: Colors.forestDeep,
+    color: Colors.midnightNavy,
   },
 });
 

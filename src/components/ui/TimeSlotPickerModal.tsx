@@ -63,17 +63,23 @@ export const TimeRangePickerModal: React.FC<{
 }) => {
   const [start, setStart] = useState(startTime);
   const [end, setEnd] = useState(endTime);
+  const [is24x7, setIs24x7] = useState(
+    startTime === '24/7' || (startTime === '00:00' && endTime === '23:59'),
+  );
   const [activeTab, setActiveTab] = useState<'start' | 'end'>('start');
 
   useEffect(() => {
     if (visible) {
-      setStart(startTime || '09:00');
-      setEnd(endTime || '17:00');
+      const fullTime =
+        startTime === '24/7' || (startTime === '00:00' && endTime === '23:59');
+      setIs24x7(fullTime);
+      setStart(fullTime ? '00:00' : startTime || '09:00');
+      setEnd(fullTime ? '23:59' : endTime || '17:00');
       setActiveTab('start');
     }
   }, [visible, startTime, endTime]);
 
-  const isRangeValid = Boolean(start && end && start !== end);
+  const isRangeValid = is24x7 || Boolean(start && end && start !== end);
 
   return (
     <BottomSheetModal visible={visible} onClose={onClose} title={title}>
@@ -83,44 +89,75 @@ export const TimeRangePickerModal: React.FC<{
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.shiftPresetsRow}>
           {[
-            { label: 'Morning (07:00–13:00)', s: '07:00', e: '13:00' },
-            { label: 'Daytime (09:00–17:00)', s: '09:00', e: '17:00' },
-            { label: 'Afternoon (12:00–18:00)', s: '12:00', e: '18:00' },
-            { label: 'Evening (16:00–21:00)', s: '16:00', e: '21:00' },
-            { label: 'Night (20:00–07:00)', s: '20:00', e: '07:00' },
-          ].map(preset => (
-            <TouchableOpacity
-              key={preset.label}
-              style={styles.shiftPresetChip}
-              onPress={() => {
-                setStart(preset.s);
-                setEnd(preset.e);
-              }}>
-              <Text style={styles.shiftPresetText}>{preset.label}</Text>
-            </TouchableOpacity>
-          ))}
+            { label: '24/7 (Live-in / Full-time)', s: '00:00', e: '23:59', fullTime: true },
+            { label: 'Morning (07:00–13:00)', s: '07:00', e: '13:00', fullTime: false },
+            { label: 'Daytime (09:00–17:00)', s: '09:00', e: '17:00', fullTime: false },
+            { label: 'Afternoon (12:00–18:00)', s: '12:00', e: '18:00', fullTime: false },
+            { label: 'Evening (16:00–21:00)', s: '16:00', e: '21:00', fullTime: false },
+            { label: 'Night (20:00–07:00)', s: '20:00', e: '07:00', fullTime: false },
+          ].map(preset => {
+            const selectedPreset = preset.fullTime
+              ? is24x7
+              : !is24x7 && start === preset.s && end === preset.e;
+            return (
+              <TouchableOpacity
+                key={preset.label}
+                style={[
+                  styles.shiftPresetChip,
+                  selectedPreset && styles.shiftPresetChipActive,
+                ]}
+                onPress={() => {
+                  setIs24x7(preset.fullTime);
+                  setStart(preset.s);
+                  setEnd(preset.e);
+                }}
+                testID={preset.fullTime ? 'time-preset-24x7' : undefined}>
+                <Text
+                  style={[
+                    styles.shiftPresetText,
+                    selectedPreset && styles.shiftPresetTextActive,
+                  ]}>
+                  {preset.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </ScrollView>
         <View style={styles.rangeTabs}>
           <TouchableOpacity
-            style={[styles.rangeTab, activeTab === 'start' && styles.rangeTabActive]}
-            onPress={() => setActiveTab('start')}
+            style={[
+              styles.rangeTab,
+              !is24x7 && activeTab === 'start' && styles.rangeTabActive,
+            ]}
+            onPress={() => {
+              setIs24x7(false);
+              setActiveTab('start');
+            }}
             accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'start' }}>
+            accessibilityState={{ selected: !is24x7 && activeTab === 'start' }}>
             <Text style={Typography.label}>START TIME</Text>
             <View style={styles.rangeTimeRow}>
               <Clock size={14} color={Colors.forestDeep} />
-              <Text style={styles.rangeTimeText}>{start}</Text>
+              <Text style={styles.rangeTimeText}>{is24x7 ? '24/7' : start}</Text>
             </View>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.rangeTab, activeTab === 'end' && styles.rangeTabActive]}
-            onPress={() => setActiveTab('end')}
+            style={[
+              styles.rangeTab,
+              !is24x7 && activeTab === 'end' && styles.rangeTabActive,
+            ]}
+            onPress={() => {
+              setIs24x7(false);
+              setActiveTab('end');
+            }}
             accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'end' }}>
+            accessibilityState={{ selected: !is24x7 && activeTab === 'end' }}>
             <Text style={Typography.label}>END TIME</Text>
             <View style={styles.rangeTimeRow}>
               <Clock size={14} color={Colors.forestDeep} />
-              <Text style={styles.rangeTimeText}>{end}</Text>
+              <Text style={styles.rangeTimeText}>
+                {is24x7 ? 'Full-time' : end}
+              </Text>
             </View>
           </TouchableOpacity>
         </View>
@@ -141,6 +178,7 @@ export const TimeRangePickerModal: React.FC<{
                   key={slot}
                   style={[styles.slotRow, active && styles.slotRowActive]}
                   onPress={() => {
+                    setIs24x7(false);
                     if (activeTab === 'start') {
                       setStart(slot);
                       setActiveTab('end');
@@ -175,10 +213,16 @@ export const TimeRangePickerModal: React.FC<{
             />
           ) : null}
           <AtelierButton
-            label={`Confirm (${start} – ${end})`}
+            label={
+              is24x7 ? 'Confirm (24/7 Full-time)' : `Confirm (${start} – ${end})`
+            }
             disabled={!isRangeValid}
             onPress={() => {
-              onConfirm(`${start}-${end}`, start, end);
+              if (is24x7) {
+                onConfirm('24/7', '00:00', '23:59');
+              } else {
+                onConfirm(`${start}-${end}`, start, end);
+              }
               onClose();
             }}
             style={{ flex: 1.3 }}
@@ -238,6 +282,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: Colors.forestDeep,
+  },
+  shiftPresetChipActive: {
+    backgroundColor: Colors.forestDeep,
+    borderColor: Colors.forestDeep,
+  },
+  shiftPresetTextActive: {
+    color: Colors.inkInverse,
   },
   rangeTabs: {
     flexDirection: 'row',

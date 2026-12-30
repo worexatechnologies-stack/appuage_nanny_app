@@ -31,6 +31,11 @@ import { AvailabilityModal } from '../components/availability/AvailabilityModal'
 import { ReviewsModal } from '../components/reviews/ReviewsModal';
 import { VerificationCentreModal } from '../components/verification/VerificationCentreModal';
 import { parsePartnerDeepLink } from '../services/deepLinkService';
+import { isDevelopmentPreviewAvailable } from '../config/developmentPreview';
+import {
+  canAccessApprovedHome,
+  isRegistrationCompleteAndSubmitted,
+} from '../utils/navigationGuards';
 
 const IS_TEST =
   (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env
@@ -157,6 +162,7 @@ const PartnerTabBar: React.FC<BottomTabBarProps> = props => {
 export const PartnerAppRoot: React.FC = () => {
   const {
     phase,
+    session,
     profile,
     completeOnboarding,
     verificationModalVisible,
@@ -231,6 +237,7 @@ export const PartnerAppRoot: React.FC = () => {
     return () => sub.remove();
   }, [
     phase,
+    session,
     profile,
     openAvailabilityModal,
     openNotificationsCentre,
@@ -240,9 +247,11 @@ export const PartnerAppRoot: React.FC = () => {
     setSelectedEnquiryIdFromNav,
   ]);
 
-  const isApprovedNanny =
-    developmentPreviewEnabled ||
-    profile?.verification.overallState === 'APPROVED';
+  const isApprovedNanny = canAccessApprovedHome(
+    profile,
+    developmentPreviewEnabled,
+    isDevelopmentPreviewAvailable,
+  );
 
   const handleRouteNotification = useCallback(
     (item: PartnerNotification) => {
@@ -328,7 +337,10 @@ export const PartnerAppRoot: React.FC = () => {
       return <PhoneAuthScreen />;
     }
 
-    if (phase === 'REGISTRATION' && !profile?.profileSubmitted) {
+    if (
+      phase === 'REGISTRATION' ||
+      (session && !isRegistrationCompleteAndSubmitted(profile))
+    ) {
       return <RegistrationWizardScreen />;
     }
 
